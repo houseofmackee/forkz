@@ -265,7 +265,7 @@ forkz synclet Website --watch                                 # again after each
 
 ## AI tools (MCP)
 
-AI apps such as Claude Code and Claude Desktop can use forkz through the Model Context Protocol: browse your saved sites and folders on the Mac, read text files, and copy and sync files, with the passwords staying in forkz's Keychain entries. Turn it on in Settings > AI, then add it to Claude Code with the command shown there (`claude mcp add forkz -- /usr/local/bin/forkz mcp`); other apps start `forkz mcp`, which talks over standard input and output (nothing listens on the network).
+AI apps such as Claude Code and Claude Desktop can use forkz through the Model Context Protocol: browse your saved sites and folders on the Mac, read text files, and copy and sync files, with the passwords staying in forkz's Keychain entries. Turn it on in Settings > AI, then add it to Claude Code with the command shown there (`claude mcp add -s user forkz -- /usr/local/bin/forkz mcp`, for Claude Code in any folder); other apps start `forkz mcp`, which talks over standard input and output (nothing listens on the network).
 
 - **Off until turned on,** and **read-only** until you allow changes: then AI tools can copy, sync, and run synclets. They can never delete anything (a synclet that deletes can only be dry-run), and syncs are dry runs unless the AI asks otherwise.
 - **Only the sites you choose** (or all saved sites), plus absolute paths on the Mac. Unsaved servers are refused. A server key forkz does not trust yet, or a password that is not saved, is refused rather than asked.

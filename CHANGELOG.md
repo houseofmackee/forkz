@@ -7,6 +7,13 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-11-28
+
+### Fixed
+
+- The Settings window cut off options at the bottom of longer tabs (General lost Updates and Folders): it now opens tall enough for the tallest tab, can be resized, and its pages scroll. Searching settings scrolls to the match.
+- Settings > AI copies the Claude Code command with `-s user`, so forkz is available in every folder, not only the one it was added in.
+
 ## [0.31.0] - 2026-11-28
 
 ### Added
@@ -587,7 +594,8 @@ the GitHub release and Sparkle's update window show.
 - Drag and drop between panes and with Finder; Copy and Paste of files.
 - Quick Look, hidden files toggle, live folder updates, and keyboard shortcuts for every command.
 
-[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.31.0...HEAD
+[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.31.1...HEAD
+[0.31.1]: https://github.com/houseofmackee/forkz/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/houseofmackee/forkz/compare/v0.30.1...v0.31.0
 [0.30.1]: https://github.com/houseofmackee/forkz/compare/v0.30.0...v0.30.1
 [0.30.0]: https://github.com/houseofmackee/forkz/compare/v0.29.0...v0.30.0

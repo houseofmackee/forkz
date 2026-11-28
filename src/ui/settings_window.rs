@@ -332,7 +332,8 @@ fn mcp_command() -> String {
     } else {
         std::env::current_exe().unwrap_or_else(|_| PathBuf::from("/Applications/forkz.app/Contents/MacOS/forkz"))
     };
-    format!("claude mcp add forkz -- {} mcp", program.display())
+    // For every folder Claude Code runs in (not only this one).
+    format!("claude mcp add -s user forkz -- {} mcp", program.display())
 }
 
 fn checkbox(title: &str, target: &SettingsWindow, mtm: MainThreadMarker) -> Retained<NSButton> {
@@ -378,7 +379,24 @@ fn empty(mtm: MainThreadMarker) -> Retained<NSView> {
     NSView::new(mtm)
 }
 
-/// A tab's content: rows of (label, control), labels right-aligned.
+define_class!(
+    /// A tab's page: laid out from the top (a scroll view keeps a short
+    /// page at the top, not the bottom).
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ForkzSettingsPage"]
+    struct SettingsPage;
+
+    impl SettingsPage {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+    }
+);
+
+/// A tab's content: rows of (label, control), labels right-aligned, in a
+/// page that scrolls when the window is shorter than it.
 fn grid(rows: Vec<(Retained<NSView>, Retained<NSView>)>, mtm: MainThreadMarker) -> Retained<NSView> {
     let rows: Vec<Retained<NSArray<NSView>>> =
         rows.into_iter().map(|(l, c)| NSArray::from_retained_slice(&[l, c])).collect();
@@ -386,12 +404,32 @@ fn grid(rows: Vec<(Retained<NSView>, Retained<NSView>)>, mtm: MainThreadMarker) 
     grid.columnAtIndex(0).setXPlacement(NSGridCellPlacement::Trailing);
     grid.setRowSpacing(10.0);
     grid.setColumnSpacing(10.0);
-    let container = NSView::new(mtm);
-    container.addSubview(&grid);
+    let page: Retained<SettingsPage> = unsafe { msg_send![super(SettingsPage::alloc(mtm).set_ivars(())), init] };
+    page.addSubview(&grid);
     grid.setTranslatesAutoresizingMaskIntoConstraints(false);
-    grid.topAnchor().constraintEqualToAnchor_constant(&container.topAnchor(), 20.0).setActive(true);
-    grid.centerXAnchor().constraintEqualToAnchor(&container.centerXAnchor()).setActive(true);
-    container
+    grid.topAnchor().constraintEqualToAnchor_constant(&page.topAnchor(), 20.0).setActive(true);
+    grid.bottomAnchor().constraintEqualToAnchor_constant(&page.bottomAnchor(), -20.0).setActive(true);
+    grid.centerXAnchor().constraintEqualToAnchor(&page.centerXAnchor()).setActive(true);
+    grid.leadingAnchor().constraintGreaterThanOrEqualToAnchor_constant(&page.leadingAnchor(), 16.0).setActive(true);
+    let scroll = NSScrollView::new(mtm);
+    scroll.setHasVerticalScroller(true);
+    scroll.setAutohidesScrollers(true);
+    scroll.setDrawsBackground(false);
+    page.setTranslatesAutoresizingMaskIntoConstraints(false);
+    scroll.setDocumentView(Some(&page));
+    let clip = scroll.contentView();
+    page.topAnchor().constraintEqualToAnchor(&clip.topAnchor()).setActive(true);
+    page.leadingAnchor().constraintEqualToAnchor(&clip.leadingAnchor()).setActive(true);
+    page.widthAnchor().constraintEqualToAnchor(&clip.widthAnchor()).setActive(true);
+    Retained::into_super(scroll)
+}
+
+/// The page inside a tab's scroll view (or the tab's view itself).
+fn page_of(view: &NSView) -> Retained<NSView> {
+    match view.downcast_ref::<NSScrollView>().and_then(|s| s.documentView()) {
+        Some(page) => page,
+        None => view.retain(),
+    }
 }
 
 impl SettingsWindow {
@@ -755,7 +793,7 @@ impl SettingsWindow {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(mtm),
                 NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(600.0, 490.0)),
-                NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
+                NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Resizable,
                 NSBackingStoreType::Buffered,
                 false,
             )
@@ -765,6 +803,24 @@ impl SettingsWindow {
         window.setContentView(Some(&content));
         window.center();
         window.setFrameAutosaveName(&ns("ForkzSettings"));
+        window.setContentMinSize(NSSize::new(600.0, 360.0));
+        // Tall enough for the tallest tab (as the screen allows; the pages
+        // scroll beyond that), however it was left last time.
+        let tallest = tabs
+            .tabViewItems()
+            .iter()
+            .filter_map(|item| item.view(mtm))
+            .map(|view| page_of(&view).fittingSize().height)
+            .fold(0.0_f64, f64::max);
+        let screen = window.screen().map_or(800.0, |s| s.visibleFrame().size.height);
+        let wanted = (tallest + 90.0).min(screen - 40.0);
+        let frame = window.frame();
+        let current = window.contentRectForFrameRect(frame).size;
+        if current.height < wanted || current.width < 600.0 {
+            let top_left = NSPoint::new(frame.origin.x, frame.origin.y + frame.size.height);
+            window.setContentSize(NSSize::new(current.width.max(600.0), wanted.max(current.height)));
+            window.setFrameTopLeftPoint(top_left);
+        }
         let _ = self.ivars().window.set(window);
         let _ = self.ivars().controls.set(controls);
     }
@@ -820,8 +876,13 @@ impl SettingsWindow {
         }));
         let Some((index, views)) = found.into_iter().next() else { return };
         tabs.selectTabViewItemAtIndex(index);
-        let Some(page) = tabs.selectedTabViewItem().and_then(|i| i.view(self.mtm())) else { return };
-        page.layoutSubtreeIfNeeded();
+        let Some(tab) = tabs.selectedTabViewItem().and_then(|i| i.view(self.mtm())) else { return };
+        tab.layoutSubtreeIfNeeded();
+        // The first match in view, in a page that scrolls.
+        if let Some(first) = views.first() {
+            first.scrollRectToVisible(first.bounds());
+        }
+        let page = page_of(&tab);
         let mtm = self.mtm();
         let mut marks = Vec::new();
         for matched in views {
