@@ -10,6 +10,8 @@ Usage:
                                        also ftp, ftps, dav, davs, s3, gs, azure,
                                        box, smb, afp, and nfs addresses
   forkz 'forkz://open?path=...'        Follow a forkz:// link (see the README)
+  forkz mcp                            For AI tools (Model Context Protocol);
+                                       turn it on in forkz > Settings > AI
   forkz --version                      Print the version
   forkz --help                         Print this help
 
@@ -35,13 +37,18 @@ fn main() -> ExitCode {
     let command = args.first().is_some_and(|first| {
         forkz::cli::COMMANDS.contains(&first.as_str()) && (args.len() > 1 || !std::path::Path::new(first).is_dir())
     });
-    let level = if command { "forkz=warn" } else { "forkz=info" };
+    // `forkz mcp`: for AI tools (standard output carries the protocol).
+    let mcp = args.len() == 1 && args[0] == "mcp";
+    let level = if command || mcp { "forkz=warn" } else { "forkz=info" };
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("FORKZ_LOG").unwrap_or_else(|_| level.into()))
         .with_writer(std::io::stderr)
         .init();
     if command {
         return ExitCode::from(forkz::cli::run(&args));
+    }
+    if mcp {
+        return ExitCode::from(forkz::mcp::run());
     }
     match args.first().map(String::as_str) {
         None => match forkz::ui::run(None) {

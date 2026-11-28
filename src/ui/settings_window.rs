@@ -49,6 +49,11 @@ struct Controls {
     sound_effects: Retained<NSButton>,
     transfer_sounds: Retained<NSButton>,
     menu_bar_icon: Retained<NSButton>,
+    mcp_enabled: Retained<NSButton>,
+    mcp_changes: Retained<NSButton>,
+    mcp_all_sites: Retained<NSButton>,
+    mcp_choose: Retained<NSButton>,
+    mcp_chosen: Retained<NSTextField>,
     drag_moves: Retained<NSButton>,
     terminal: Retained<NSPopUpButton>,
     terminals: Vec<&'static str>,
@@ -99,6 +104,14 @@ define_class!(
         #[unsafe(method(changed:))]
         fn changed(&self, _sender: Option<&AnyObject>) {
             self.save();
+            // Settings > AI: the choices that depend on turning it on.
+            if let Some(c) = self.ivars().controls.get() {
+                let enabled = c.mcp_enabled.state() == NSControlStateValueOn;
+                let all = c.mcp_all_sites.state() == NSControlStateValueOn;
+                c.mcp_changes.setEnabled(enabled);
+                c.mcp_all_sites.setEnabled(enabled);
+                c.mcp_choose.setEnabled(enabled && !all);
+            }
         }
 
         /// Applied to macOS right away (not a forkz setting).
@@ -109,6 +122,57 @@ define_class!(
                 super::dialogs::show_error("forkz could not change what \u{201c}Show in Finder\u{201d} opens.".into(), e);
             }
             sender.setState(if super::file_viewer::is_default() { NSControlStateValueOn } else { NSControlStateValueOff });
+        }
+
+        /// Settings > AI: which saved sites AI tools may use.
+        #[unsafe(method(chooseMcpSites:))]
+        fn choose_mcp_sites(&self, _sender: Option<&AnyObject>) {
+            let Some(settings) = super::current_settings() else { return };
+            let sites = crate::sites::SiteStore::load();
+            let choices: Vec<super::dialogs::Choice> = sites
+                .sites
+                .iter()
+                .map(|s| super::dialogs::Choice {
+                    label: format!("{} ({})", s.name, s.protocol.title()),
+                    path: PathBuf::from(&s.id),
+                    checked: settings.mcp.sites.contains(&s.id),
+                })
+                .collect();
+            if choices.is_empty() {
+                super::dialogs::show_info("There are no saved sites yet.".into(), "Save a site in Connect to Server first.".into());
+                return;
+            }
+            let Some(chosen) = super::dialogs::choose_items(
+                "Sites AI tools may use",
+                "AI tools can browse these sites, and copy and sync with them if changes are allowed. Passwords stay in forkz.",
+                "Allow",
+                "Cancel",
+                &[(String::new(), choices)],
+            ) else {
+                return;
+            };
+            let ids: Vec<String> = chosen.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+            super::update_settings(|s| s.mcp.sites = ids);
+            self.load();
+        }
+
+        /// Settings > AI: the command that adds forkz to Claude Code.
+        #[unsafe(method(copyMcpCommand:))]
+        fn copy_mcp_command(&self, _sender: Option<&AnyObject>) {
+            let pasteboard = objc2_app_kit::NSPasteboard::generalPasteboard();
+            pasteboard.clearContents();
+            pasteboard.setString_forType(&ns(&mcp_command()), unsafe { objc2_app_kit::NSPasteboardTypeString });
+        }
+
+        #[unsafe(method(showMcpLog:))]
+        fn show_mcp_log(&self, _sender: Option<&AnyObject>) {
+            if let Some(log) = dirs::home_dir().map(|h| h.join("Library/Logs/forkz/mcp.log")) {
+                if !log.exists() {
+                    super::dialogs::show_info("No AI tool has used forkz yet.".into(), String::new());
+                    return;
+                }
+                let _ = std::process::Command::new("/usr/bin/open").arg("-a").arg("Console").arg(log).status();
+            }
         }
 
         #[unsafe(method(customizeTheme:))]
@@ -259,6 +323,18 @@ pub fn show() {
     }
 }
 
+/// The command that adds forkz to Claude Code (the command line link if
+/// it is installed, else the app's own executable).
+fn mcp_command() -> String {
+    let link = std::path::Path::new("/usr/local/bin/forkz");
+    let program = if link.exists() {
+        link.to_path_buf()
+    } else {
+        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("/Applications/forkz.app/Contents/MacOS/forkz"))
+    };
+    format!("claude mcp add forkz -- {} mcp", program.display())
+}
+
 fn checkbox(title: &str, target: &SettingsWindow, mtm: MainThreadMarker) -> Retained<NSButton> {
     unsafe { NSButton::checkboxWithTitle_target_action(&ns(title), Some(target), Some(sel!(changed:)), mtm) }
 }
@@ -356,6 +432,18 @@ impl SettingsWindow {
             sound_effects: checkbox("Play sounds when moving items to the Trash and deleting them", self, mtm),
             transfer_sounds: checkbox("Play a sound when a long transfer finishes", self, mtm),
             menu_bar_icon: checkbox("Show forkz in the menu bar (synclets, sites, and transfers)", self, mtm),
+            mcp_enabled: checkbox("Let AI tools use forkz (MCP)", self, mtm),
+            mcp_changes: checkbox("Allow copying, syncing, and running synclets", self, mtm),
+            mcp_all_sites: checkbox("All saved sites", self, mtm),
+            mcp_choose: unsafe {
+                NSButton::buttonWithTitle_target_action(
+                    &ns("Choose Sites\u{2026}"),
+                    Some(self),
+                    Some(sel!(chooseMcpSites:)),
+                    mtm,
+                )
+            },
+            mcp_chosen: NSTextField::labelWithString(&ns(""), mtm),
             drag_moves: checkbox("Always move items dragged between panes", self, mtm),
             terminal: popup(&terminal_names, self, mtm),
             terminals: terminals.iter().map(|t| t.0).collect(),
@@ -577,6 +665,53 @@ impl SettingsWindow {
         let tools = tools_editor.view();
         let _ = self.ivars().tools.set(tools_editor);
 
+        let choose_row = NSStackView::stackViewWithViews(
+            &NSArray::from_retained_slice(&[view(&*controls.mcp_choose), view(&*controls.mcp_chosen)]),
+            mtm,
+        );
+        let command = NSTextField::labelWithString(&ns(&mcp_command()), mtm);
+        command.setSelectable(true);
+        command.setFont(Some(&objc2_app_kit::NSFont::monospacedSystemFontOfSize_weight(
+            objc2_app_kit::NSFont::smallSystemFontSize(),
+            0.0,
+        )));
+        let copy_command = unsafe {
+            NSButton::buttonWithTitle_target_action(&ns("Copy Command"), Some(self), Some(sel!(copyMcpCommand:)), mtm)
+        };
+        let show_log = unsafe {
+            NSButton::buttonWithTitle_target_action(&ns("Show Log"), Some(self), Some(sel!(showMcpLog:)), mtm)
+        };
+        let ai = grid(
+            vec![
+                (label("AI tools:", mtm), view(&*controls.mcp_enabled)),
+                (
+                    empty(mtm),
+                    note(
+                        "AI apps such as Claude Code and Claude Desktop can then browse your saved sites and folders on this Mac, and copy and sync files. Passwords stay in forkz, and nothing listens on the network.",
+                        mtm,
+                    ),
+                ),
+                (label("Changes:", mtm), view(&*controls.mcp_changes)),
+                (
+                    empty(mtm),
+                    note("Otherwise AI tools can only look and do dry runs. They can never delete anything.", mtm),
+                ),
+                (label("Sites:", mtm), view(&*controls.mcp_all_sites)),
+                (empty(mtm), view(&*choose_row)),
+                (label("Set up:", mtm), view(&*command)),
+                (empty(mtm), view(&*copy_command)),
+                (
+                    empty(mtm),
+                    note(
+                        "Paste it in Terminal to add forkz to Claude Code. Other apps start the command forkz mcp.",
+                        mtm,
+                    ),
+                ),
+                (label("Log:", mtm), view(&*show_log)),
+            ],
+            mtm,
+        );
+
         let tabs = NSTabView::new(mtm);
         for (title, content) in [
             ("General", general),
@@ -586,6 +721,7 @@ impl SettingsWindow {
             ("Tools", tools),
             ("SFTP", sftp),
             ("Shortcuts", shortcuts),
+            ("AI", ai),
         ] {
             let item = NSTabViewItem::new();
             item.setLabel(&ns(title));
@@ -796,6 +932,20 @@ impl SettingsWindow {
         set(&c.sound_effects, settings.general.sound_effects);
         set(&c.transfer_sounds, settings.general.transfer_sounds);
         set(&c.menu_bar_icon, settings.general.menu_bar_icon);
+        set(&c.mcp_enabled, settings.mcp.enabled);
+        set(&c.mcp_changes, settings.mcp.allow_changes);
+        set(&c.mcp_all_sites, settings.mcp.all_sites);
+        c.mcp_changes.setEnabled(settings.mcp.enabled);
+        c.mcp_all_sites.setEnabled(settings.mcp.enabled);
+        c.mcp_choose.setEnabled(settings.mcp.enabled && !settings.mcp.all_sites);
+        let saved = crate::sites::SiteStore::load();
+        let chosen = saved.sites.iter().filter(|s| settings.mcp.sites.contains(&s.id)).count();
+        c.mcp_chosen.setStringValue(&ns(&match (settings.mcp.all_sites, chosen) {
+            (true, _) => format!("All {} saved sites", saved.sites.len()),
+            (false, 0) => "No sites chosen: folders on this Mac only".to_string(),
+            (false, 1) => "1 site chosen".to_string(),
+            (false, n) => format!("{n} sites chosen"),
+        }));
         set(&c.drag_moves, settings.general.drag_moves);
         let terminal = c.terminals.iter().position(|k| *k == settings.general.terminal).unwrap_or(0);
         c.terminal.selectItemAtIndex(terminal as isize);
@@ -860,6 +1010,9 @@ impl SettingsWindow {
             s.general.sound_effects = on(&c.sound_effects);
             s.general.transfer_sounds = on(&c.transfer_sounds);
             s.general.menu_bar_icon = on(&c.menu_bar_icon);
+            s.mcp.enabled = on(&c.mcp_enabled);
+            s.mcp.allow_changes = on(&c.mcp_changes);
+            s.mcp.all_sites = on(&c.mcp_all_sites);
             s.general.drag_moves = on(&c.drag_moves);
             if let Some(key) = c.terminals.get(index(&c.terminal)) {
                 s.general.terminal = key.to_string();

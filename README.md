@@ -263,6 +263,15 @@ forkz synclet Website --watch                                 # again after each
 - **Passwords:** from the Keychain for saved sites. Otherwise forkz asks in the terminal, or reads the password from standard input with `--password-stdin`. A server key forkz has not trusted yet is asked about in the terminal; with no terminal, the connection stops.
 - The exit status is 0 when everything worked, 1 when something failed, and 2 for a mistake in the command. `forkz --help` lists everything.
 
+## AI tools (MCP)
+
+AI apps such as Claude Code and Claude Desktop can use forkz through the Model Context Protocol: browse your saved sites and folders on the Mac, read text files, and copy and sync files, with the passwords staying in forkz's Keychain entries. Turn it on in Settings > AI, then add it to Claude Code with the command shown there (`claude mcp add forkz -- /usr/local/bin/forkz mcp`); other apps start `forkz mcp`, which talks over standard input and output (nothing listens on the network).
+
+- **Off until turned on,** and **read-only** until you allow changes: then AI tools can copy, sync, and run synclets. They can never delete anything (a synclet that deletes can only be dry-run), and syncs are dry runs unless the AI asks otherwise.
+- **Only the sites you choose** (or all saved sites), plus absolute paths on the Mac. Unsaved servers are refused. A server key forkz does not trust yet, or a password that is not saved, is refused rather than asked.
+- **Tools:** `list_sites`, `list_synclets`, `list_folder`, `get_info`, `read_text_file` (up to 256 KB of text), `sync`, `copy`, and `run_synclet`. Places are named `SITE:PATH` (a saved site's name) or an absolute path.
+- Every call is logged in `~/Library/Logs/forkz/mcp.log` (Settings > AI > Show Log).
+
 ## Raycast
 
 The [Raycast](https://www.raycast.com) extension in `raycast/` connects to saved sites, opens recent folders and favorites, runs synclets, opens smart folders and workspaces, opens Finder's folder in forkz, and searches files, all through `forkz://` links. Its README is its Store page.

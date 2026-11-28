@@ -7,6 +7,12 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-11-28
+
+### Added
+
+- AI tools (MCP): `forkz mcp` lets AI apps such as Claude Code and Claude Desktop browse your saved sites, read text files, and copy and sync files, with passwords staying in forkz. Off until turned on in Settings > AI; read-only unless changes are allowed; only the sites you choose; never deletes. Every call is logged.
+
 ## [0.30.1] - 2026-11-28
 
 ### Fixed
@@ -581,7 +587,8 @@ the GitHub release and Sparkle's update window show.
 - Drag and drop between panes and with Finder; Copy and Paste of files.
 - Quick Look, hidden files toggle, live folder updates, and keyboard shortcuts for every command.
 
-[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.30.1...HEAD
+[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/houseofmackee/forkz/compare/v0.30.1...v0.31.0
 [0.30.1]: https://github.com/houseofmackee/forkz/compare/v0.30.0...v0.30.1
 [0.30.0]: https://github.com/houseofmackee/forkz/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/houseofmackee/forkz/compare/v0.28.0...v0.29.0

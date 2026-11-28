@@ -85,14 +85,14 @@ fn fail(message: &str) -> u8 {
 
 /// What was typed after the command.
 #[derive(Debug, Default, PartialEq)]
-struct Options {
-    places: Vec<String>,
-    delete: bool,
-    hidden: bool,
-    exclude: Option<String>,
-    dry_run: bool,
-    password_stdin: bool,
-    watch: bool,
+pub(crate) struct Options {
+    pub(crate) places: Vec<String>,
+    pub(crate) delete: bool,
+    pub(crate) hidden: bool,
+    pub(crate) exclude: Option<String>,
+    pub(crate) dry_run: bool,
+    pub(crate) password_stdin: bool,
+    pub(crate) watch: bool,
 }
 
 impl Options {
@@ -142,7 +142,7 @@ impl Options {
 
 /// A place, as typed: on the Mac, or on a site.
 #[derive(Debug, Clone, PartialEq)]
-enum Place {
+pub(crate) enum Place {
     Local(PathBuf),
     /// A site, and the path on it ("" for its remote folder).
     Remote(Box<Site>, String),
@@ -150,7 +150,7 @@ enum Place {
 
 /// Reads a place: an address, `SITE:PATH` (a saved site's name, matched
 /// without regard to case), or a path on the Mac.
-fn parse_place(text: &str, sites: &SiteStore) -> Result<Place, String> {
+pub(crate) fn parse_place(text: &str, sites: &SiteStore) -> Result<Place, String> {
     if let Some((scheme, rest)) = text.split_once("://")
         && let Some(protocol) = Protocol::from_scheme(scheme)
     {
@@ -200,15 +200,20 @@ fn address_place(protocol: Protocol, rest: &str, sites: &SiteStore) -> Result<Pl
     Ok(Place::Remote(Box::new(site), path))
 }
 
-struct Cli {
-    sites: SiteStore,
-    settings: Settings,
+pub(crate) struct Cli {
+    pub(crate) sites: SiteStore,
+    pub(crate) settings: Settings,
     /// Open connections, by site id.
     connections: HashMap<String, FsRef>,
     /// The password from standard input, for the first site that needs one.
     password: Mutex<Option<String>>,
     /// What the last sync did, in a few words (for the synclet's record).
-    summary: String,
+    pub(crate) summary: String,
+    /// Run for an AI tool (`forkz mcp`): what would be printed is kept in
+    /// `said` instead (standard output carries the protocol there), and
+    /// nothing is asked in the terminal.
+    pub(crate) quiet: bool,
+    pub(crate) said: Vec<String>,
 }
 
 impl Cli {
@@ -230,11 +235,48 @@ impl Cli {
             connections: HashMap::new(),
             password: Mutex::new(password),
             summary: String::new(),
+            quiet: false,
+            said: Vec::new(),
         })
     }
 
+    /// For `forkz mcp`: quiet, and never asking.
+    pub(crate) fn for_tools() -> Cli {
+        let settings = Settings::load();
+        let transfers = &settings.transfers;
+        ops::set_speed_limits(transfers.upload_limit_kbps * 1024, transfers.download_limit_kbps * 1024);
+        ops::set_reliability(transfers.verify_checksums, transfers.reconnect);
+        Cli {
+            sites: SiteStore::load(),
+            settings,
+            connections: HashMap::new(),
+            password: Mutex::new(None),
+            summary: String::new(),
+            quiet: true,
+            said: Vec::new(),
+        }
+    }
+
+    /// A line of results (standard output).
+    fn say(&mut self, line: String) {
+        if self.quiet {
+            self.said.push(line);
+        } else {
+            println!("{line}");
+        }
+    }
+
+    /// A line about what is happening (standard error; kept when quiet).
+    fn note(&mut self, line: String) {
+        if self.quiet {
+            self.said.push(line);
+        } else {
+            eprintln!("{line}");
+        }
+    }
+
     /// The file system and full path of a place, connecting if needed.
-    fn open(&mut self, place: &Place) -> Result<(FsRef, PathBuf), String> {
+    pub(crate) fn open(&mut self, place: &Place) -> Result<(FsRef, PathBuf), String> {
         let (site, path) = match place {
             Place::Local(path) => return Ok((vfs::local(), path.clone())),
             Place::Remote(site, path) => (site, path),
@@ -254,19 +296,20 @@ impl Cli {
         Ok((fs, if path.is_empty() { base } else { base.join(path) }))
     }
 
-    fn connect(&self, site: &Site) -> Result<FsRef, String> {
-        eprintln!("Connecting to {}\u{2026}", site.address());
+    fn connect(&mut self, site: &Site) -> Result<FsRef, String> {
+        self.note(format!("Connecting to {}\u{2026}", site.address()));
         let saved = self.sites.get(&site.id).is_some();
         let password = saved.then(|| crate::sites::keychain::password(&site.id)).flatten();
         let password = password.or_else(|| self.password.lock().unwrap_or_else(|e| e.into_inner()).take());
         let timeout = Duration::from_secs(self.settings.sftp.timeout_seconds.max(5));
         let extra_keys = self.settings.sftp.key_files.clone();
-        crate::sites::connect::open(site, password, timeout, extra_keys, &Terminal)
+        let ask: &dyn crate::sites::connect::Ask = if self.quiet { &NeverAsk } else { &Terminal };
+        crate::sites::connect::open(site, password, timeout, extra_keys, ask)
             .map(|(fs, _)| fs)
             .map_err(|e| format!("could not connect to {}: {e}", site.address()))
     }
 
-    fn copy(&mut self, options: &Options) -> Result<bool, String> {
+    pub(crate) fn copy(&mut self, options: &Options) -> Result<bool, String> {
         let (destination, sources) = options.places.split_last().ok_or("nothing to copy")?;
         let mut from: Option<(FsRef, Vec<PathBuf>)> = None;
         for text in sources {
@@ -283,12 +326,12 @@ impl Cli {
         let (dest_fs, folder) = self.open(&parse_place(destination, &self.sites)?)?;
         make_folder(&dest_fs, &folder)?;
         let job = Job::between(JobKind::Copy, source_fs, paths, dest_fs, folder);
-        eprintln!("{}", job.title());
+        self.note(job.title());
         let outcome = ops::run(&job, &mut Report::new(), CancelToken::default());
-        Ok(summarize(&[outcome]))
+        Ok(self.summarize(&[outcome]))
     }
 
-    fn sync(&mut self, options: &Options) -> Result<bool, String> {
+    pub(crate) fn sync(&mut self, options: &Options) -> Result<bool, String> {
         let [source, destination] = options.places.as_slice() else { return Err("sync needs two places".into()) };
         let mut sync_options =
             sync::Options { hidden: options.hidden, delete_orphans: options.delete, ..Default::default() };
@@ -318,13 +361,13 @@ impl Cli {
     }
 
     /// Runs a synclet once, and notes how it went (not for a dry run).
-    fn run_synclet(&mut self, synclet: &Synclet, left: &Place, right: &Place, dry_run: bool) -> bool {
+    pub(crate) fn run_synclet(&mut self, synclet: &Synclet, left: &Place, right: &Place, dry_run: bool) -> bool {
         let now = crate::vfs::http::iso_utc(std::time::SystemTime::now());
-        eprintln!("Running \u{201c}{}\u{201d} ({now})", synclet.name);
+        self.note(format!("Running \u{201c}{}\u{201d} ({now})", synclet.name));
         let (ok, summary) = match self.run_sync(left, right, &synclet.options, dry_run) {
             Ok(ok) => (ok, self.summary.clone()),
             Err(message) => {
-                eprintln!("forkz: {message}");
+                self.note(format!("forkz: {message}"));
                 (false, message)
             }
         };
@@ -401,7 +444,7 @@ impl Cli {
     }
 
     /// A synclet's side as a place (its path is the full path).
-    fn tab_place(&self, tab: &WorkspaceTab) -> Result<Place, String> {
+    pub(crate) fn tab_place(&self, tab: &WorkspaceTab) -> Result<Place, String> {
         let Some(id) = &tab.site else { return Ok(Place::Local(tab.path.clone())) };
         let site = self.sites.get(id).ok_or("the synclet uses a site that was deleted")?;
         Ok(Place::Remote(Box::new(site.clone()), tab.path.to_string_lossy().into_owned()))
@@ -422,7 +465,11 @@ impl Cli {
             Direction::RightToLeft if !dry_run => make_folder(&left_fs, &left_root)?,
             _ => {}
         }
-        eprintln!("Comparing {} with {}\u{2026}", left_fs.display_path(&left_root), right_fs.display_path(&right_root));
+        self.note(format!(
+            "Comparing {} with {}\u{2026}",
+            left_fs.display_path(&left_root),
+            right_fs.display_path(&right_root)
+        ));
         let cancel = CancelToken::default();
         // A dry run into a folder that does not exist yet (the sync would
         // make it): compared as an empty folder, so it lists everything.
@@ -433,7 +480,7 @@ impl Cli {
             [(&left_fs, &left_root, &mut compare_left), (&right_fs, &right_root, &mut compare_right)]
         {
             if dry_run && fs.stat(root).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-                eprintln!("{} does not exist yet: the sync would make it.", fs.display_path(root));
+                self.note(format!("{} does not exist yet: the sync would make it.", fs.display_path(root)));
                 std::fs::create_dir_all(&empty).map_err(|e| format!("could not compare the folders: {e}"))?;
                 *side = (crate::vfs::local(), empty.clone());
             }
@@ -444,7 +491,7 @@ impl Cli {
         let items = items.map_err(|e| format!("could not compare the folders: {e}"))?;
         let chosen: Vec<&sync::Item> = items.iter().filter(|i| i.action.is_some()).collect();
         if chosen.is_empty() {
-            eprintln!("Already in sync.");
+            self.note("Already in sync.".into());
             self.summary = "Already in sync".into();
             return Ok(true);
         }
@@ -456,10 +503,15 @@ impl Cli {
                 _ => ("-", "\u{2190}"),
             };
             let slash = if item.folder { "/" } else { "" };
-            println!("{sign} {side} {}{slash}  ({})", item.path.display(), item.reason.describe().to_lowercase());
+            self.say(format!(
+                "{sign} {side} {}{slash}  ({})",
+                item.path.display(),
+                item.reason.describe().to_lowercase()
+            ));
         }
         if dry_run {
-            eprintln!("{} to change; nothing was changed (--dry-run).", count(chosen.len(), "item"));
+            self.note(format!("{} to change; nothing was changed (--dry-run).", count(chosen.len(), "item")));
+            self.summary = format!("{} to change (dry run)", count(chosen.len(), "item"));
             return Ok(true);
         }
         let mut outcomes = Vec::new();
@@ -472,7 +524,7 @@ impl Cli {
             0 => format!("{} changed", count(changed, "item")),
             _ => format!("{} changed, {failed} failed", count(changed, "item")),
         };
-        Ok(summarize(&outcomes))
+        Ok(self.summarize(&outcomes))
     }
 }
 
@@ -497,22 +549,24 @@ fn make_folder(fs: &FsRef, folder: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Prints what failed, and returns whether everything worked.
-fn summarize(outcomes: &[ops::Outcome]) -> bool {
-    let failed: Vec<&(PathBuf, String)> = outcomes.iter().flat_map(|o| &o.failed).collect();
-    let skipped: usize = outcomes.iter().map(|o| o.skipped).sum();
-    for (path, error) in &failed {
-        eprintln!("Failed: {}: {error}", path.display());
+impl Cli {
+    /// Says what failed, and returns whether everything worked.
+    fn summarize(&mut self, outcomes: &[ops::Outcome]) -> bool {
+        let failed: Vec<(PathBuf, String)> = outcomes.iter().flat_map(|o| o.failed.iter().cloned()).collect();
+        let skipped: usize = outcomes.iter().map(|o| o.skipped).sum();
+        for (path, error) in &failed {
+            self.note(format!("Failed: {}: {error}", path.display()));
+        }
+        let mut summary = String::from("Done");
+        if !failed.is_empty() {
+            summary = format!("Done, but {} failed", count(failed.len(), "item"));
+        }
+        if skipped > 0 {
+            summary.push_str(&format!(" ({} skipped)", count(skipped, "item")));
+        }
+        self.note(format!("{summary}."));
+        failed.is_empty()
     }
-    let mut summary = String::from("Done");
-    if !failed.is_empty() {
-        summary = format!("Done, but {} failed", count(failed.len(), "item"));
-    }
-    if skipped > 0 {
-        summary.push_str(&format!(" ({} skipped)", count(skipped, "item")));
-    }
-    eprintln!("{summary}.");
-    failed.is_empty()
 }
 
 fn count(n: usize, what: &str) -> String {
@@ -605,6 +659,31 @@ impl vfs::sftp::Prompter for Terminal {
 impl vfs::aws::SignIn for Terminal {
     fn show_code(&self, code: &str, url: &str) {
         eprintln!("Sign in to AWS in your browser ({url}), and check that the page shows the code {code}.");
+    }
+}
+
+/// Answers no to everything (for AI tools: a server key forkz does not
+/// trust yet, or a password that is not saved, is refused, not asked).
+struct NeverAsk;
+
+impl vfs::sftp::Prompter for NeverAsk {
+    fn host_key(&self, host: &str, port: u16, _key_type: &str, _fingerprint: &str, _status: Status) -> bool {
+        tracing::warn!("not trusting the key of {host}:{port}: connect once in the forkz app to trust it");
+        false
+    }
+
+    fn secret(&self, _message: &str, _informative: &str) -> Option<String> {
+        None
+    }
+}
+
+impl vfs::aws::SignIn for NeverAsk {
+    fn show_code(&self, _code: &str, _url: &str) {}
+}
+
+impl crate::sites::connect::Ask for NeverAsk {
+    fn for_renewal(&self) -> Box<dyn crate::sites::connect::Ask> {
+        Box::new(NeverAsk)
     }
 }
 
@@ -729,6 +808,8 @@ mod tests {
             connections: HashMap::new(),
             password: Mutex::new(None),
             summary: String::new(),
+            quiet: false,
+            said: Vec::new(),
         };
         let copy = Options { places: vec![from.display().to_string(), to.display().to_string()], ..Default::default() };
         assert_eq!(cli.copy(&copy), Ok(true));

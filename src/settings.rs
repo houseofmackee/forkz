@@ -65,6 +65,28 @@ pub struct Settings {
     pub terminal_follows: bool,
     /// View > Show Item Info: a line under names in the icon view.
     pub show_item_info: bool,
+    /// What AI tools may do through `forkz mcp` (Settings > AI).
+    pub mcp: McpSettings,
+}
+
+/// What AI tools may do through forkz (Settings > AI). Off until turned
+/// on; read-only unless changes are allowed; never deletes.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct McpSettings {
+    pub enabled: bool,
+    /// Copy, sync, and run synclets (not only look).
+    pub allow_changes: bool,
+    /// Every saved site, or only those in `sites`.
+    pub all_sites: bool,
+    /// The saved sites AI tools may use (their ids).
+    pub sites: Vec<String>,
+}
+
+impl McpSettings {
+    pub fn allows_site(&self, id: &str) -> bool {
+        self.all_sites || self.sites.iter().any(|s| s == id)
+    }
 }
 
 /// A shell command run on the selection (Settings > Tools).
@@ -515,6 +537,7 @@ impl Default for Settings {
             folder_views: Vec::new(),
             terminal_follows: true,
             show_item_info: false,
+            mcp: McpSettings::default(),
         }
     }
 }

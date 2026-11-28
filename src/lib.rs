@@ -4,6 +4,7 @@ pub mod alerts;
 pub mod cli;
 pub mod fs;
 pub mod links;
+pub mod mcp;
 pub mod pane;
 pub mod rename;
 pub mod schedule;
