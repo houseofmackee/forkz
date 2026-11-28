@@ -7,6 +7,13 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+## [0.30.1] - 2026-11-28
+
+### Fixed
+
+- `forkz sync --dry-run` into a folder that does not exist yet lists everything the sync would copy (and says it would make the folder) instead of failing.
+- The website fits on every screen width: long commands wrap, and the header is tighter on small phones.
+
 ## [0.30.0] - 2026-11-28
 
 ### Added
@@ -574,7 +581,8 @@ the GitHub release and Sparkle's update window show.
 - Drag and drop between panes and with Finder; Copy and Paste of files.
 - Quick Look, hidden files toggle, live folder updates, and keyboard shortcuts for every command.
 
-[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.30.1...HEAD
+[0.30.1]: https://github.com/houseofmackee/forkz/compare/v0.30.0...v0.30.1
 [0.30.0]: https://github.com/houseofmackee/forkz/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/houseofmackee/forkz/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/houseofmackee/forkz/compare/v0.27.0...v0.28.0

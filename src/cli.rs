@@ -424,8 +424,24 @@ impl Cli {
         }
         eprintln!("Comparing {} with {}\u{2026}", left_fs.display_path(&left_root), right_fs.display_path(&right_root));
         let cancel = CancelToken::default();
-        let items = sync::compare(&left_fs, &left_root, &right_fs, &right_root, options, &cancel)
-            .map_err(|e| format!("could not compare the folders: {e}"))?;
+        // A dry run into a folder that does not exist yet (the sync would
+        // make it): compared as an empty folder, so it lists everything.
+        let empty = std::env::temp_dir().join(format!("forkz-empty-{}", std::process::id()));
+        let (mut compare_left, mut compare_right) =
+            ((left_fs.clone(), left_root.clone()), (right_fs.clone(), right_root.clone()));
+        for (fs, root, side) in
+            [(&left_fs, &left_root, &mut compare_left), (&right_fs, &right_root, &mut compare_right)]
+        {
+            if dry_run && fs.stat(root).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                eprintln!("{} does not exist yet: the sync would make it.", fs.display_path(root));
+                std::fs::create_dir_all(&empty).map_err(|e| format!("could not compare the folders: {e}"))?;
+                *side = (crate::vfs::local(), empty.clone());
+            }
+        }
+        let items =
+            sync::compare(&compare_left.0, &compare_left.1, &compare_right.0, &compare_right.1, options, &cancel);
+        let _ = std::fs::remove_dir(&empty);
+        let items = items.map_err(|e| format!("could not compare the folders: {e}"))?;
         let chosen: Vec<&sync::Item> = items.iter().filter(|i| i.action.is_some()).collect();
         if chosen.is_empty() {
             eprintln!("Already in sync.");
@@ -732,6 +748,16 @@ mod tests {
         };
         assert_eq!(cli.sync(&sync), Ok(true));
         assert!(!mirror.join("a.txt").exists(), "a dry run changes nothing");
+        // A dry run into a folder that does not exist yet lists everything,
+        // and makes nothing.
+        let new = base.join("new/site");
+        let into_new = Options {
+            places: vec![from.display().to_string(), new.display().to_string()],
+            dry_run: true,
+            ..Default::default()
+        };
+        assert_eq!(cli.sync(&into_new), Ok(true));
+        assert!(!base.join("new").exists());
         sync.dry_run = false;
         assert_eq!(cli.sync(&sync), Ok(true));
         assert_eq!(std::fs::read_to_string(mirror.join("sub/b.txt")).unwrap(), "b");
