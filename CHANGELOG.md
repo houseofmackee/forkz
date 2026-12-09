@@ -7,6 +7,12 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+## [0.31.3] - 2026-12-09
+
+### Security
+
+- Updated serde_json (1.0.157) for advisories about parsing untrusted JSON (a stack overflow on deeply nested input, among others); forkz reads JSON from cloud services and AI tools. Also updated serde and pin-project-lite, whose earlier versions were withdrawn.
+
 ## [0.31.2] - 2026-12-09
 
 ### Fixed
@@ -600,7 +606,8 @@ the GitHub release and Sparkle's update window show.
 - Drag and drop between panes and with Finder; Copy and Paste of files.
 - Quick Look, hidden files toggle, live folder updates, and keyboard shortcuts for every command.
 
-[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.31.2...HEAD
+[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.31.3...HEAD
+[0.31.3]: https://github.com/houseofmackee/forkz/compare/v0.31.2...v0.31.3
 [0.31.2]: https://github.com/houseofmackee/forkz/compare/v0.31.1...v0.31.2
 [0.31.1]: https://github.com/houseofmackee/forkz/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/houseofmackee/forkz/compare/v0.30.1...v0.31.0
