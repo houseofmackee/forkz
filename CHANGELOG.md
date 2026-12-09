@@ -7,6 +7,12 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+## [0.31.2] - 2026-12-09
+
+### Fixed
+
+- After disconnecting from a server, the pane went back to its folder on the Mac but showed it empty: the folder is now listed.
+
 ## [0.31.1] - 2026-11-28
 
 ### Fixed
@@ -594,7 +600,8 @@ the GitHub release and Sparkle's update window show.
 - Drag and drop between panes and with Finder; Copy and Paste of files.
 - Quick Look, hidden files toggle, live folder updates, and keyboard shortcuts for every command.
 
-[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.31.1...HEAD
+[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.31.2...HEAD
+[0.31.2]: https://github.com/houseofmackee/forkz/compare/v0.31.1...v0.31.2
 [0.31.1]: https://github.com/houseofmackee/forkz/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/houseofmackee/forkz/compare/v0.30.1...v0.31.0
 [0.30.1]: https://github.com/houseofmackee/forkz/compare/v0.30.0...v0.30.1

@@ -613,7 +613,6 @@ impl PaneState {
         self.load();
     }
 
-    /// Forgets history on a file system (after disconnecting from it).
     /// Where to go on the Mac when leaving a file system (disconnecting
     /// from a server): the latest folder on the Mac in the history that
     /// is still there, else the home folder.
@@ -633,6 +632,7 @@ impl PaneState {
             .unwrap_or_else(|| vfs::local().home())
     }
 
+    /// Forgets history on a file system (after disconnecting from it).
     pub fn forget(&mut self, key: &str) {
         self.back.retain(|(fs, _)| fs.key() != key);
         self.forward.retain(|(fs, _)| fs.key() != key);

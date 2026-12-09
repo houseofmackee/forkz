@@ -3098,6 +3098,8 @@ impl PaneController {
             self.ivars().state.borrow_mut().navigate_to(vfs::local(), before);
             self.ivars().state.borrow_mut().forget(key);
             self.refresh(Some(&[]));
+            // Read the folder (else it shows empty, as if still loading).
+            self.start_loading();
             super::location_changed(self.index());
         }
     }
