@@ -53,6 +53,11 @@ objc2-quick-look-thumbnailing = "0.3"
 objc2-image-io = "0.3"
 objc2-pdf-kit = "0.3"
 objc2-user-notifications = "0.3"
+# Places for photos (reverse geocoding).
+objc2-core-location = "0.3"
+# The Script rule of Rename Multiple Items (limited in steps, so a loop
+# cannot hang forkz).
+rhai = { version = "1", features = ["sync"] }
 
 [dev-dependencies]
 tempfile = "3"

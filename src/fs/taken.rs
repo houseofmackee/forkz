@@ -53,6 +53,47 @@ fn exif_date(path: &Path) -> Option<SystemTime> {
     parse_exif(&text)
 }
 
+/// A photo's properties as text: top-level ones by name ("PixelWidth"),
+/// and those in groups as "{Exif}.LensModel" (lists give their first).
+pub fn image_properties(path: &Path) -> Option<std::collections::HashMap<String, String>> {
+    use objc2_core_foundation::{CFDictionary, CFURL};
+    use objc2_foundation::{NSArray, NSNumber};
+    use objc2_image_io::CGImageSource;
+    let url = file_url(path);
+    let cf_url: &CFURL = unsafe { &*(Retained::as_ptr(&url) as *const CFURL) };
+    let source = unsafe { CGImageSource::with_url(cf_url, None) }?;
+    let properties = unsafe { source.properties_at_index(0, None) }?;
+    let properties: &NSDictionary<NSString, AnyObject> = unsafe {
+        &*(objc2_core_foundation::CFRetained::as_ptr(&properties).as_ptr() as *const CFDictionary as *const _)
+    };
+    fn text(value: &AnyObject) -> Option<String> {
+        if let Some(s) = value.downcast_ref::<NSString>() {
+            return Some(s.to_string().trim().to_string());
+        }
+        if let Some(n) = value.downcast_ref::<NSNumber>() {
+            return Some(n.stringValue().to_string());
+        }
+        let list = value.downcast_ref::<NSArray>()?;
+        text(&*list.firstObject()?)
+    }
+    let mut out = std::collections::HashMap::new();
+    for key in properties.allKeys() {
+        let Some(value) = properties.objectForKey(&key) else { continue };
+        if let Some(group) = value.downcast_ref::<NSDictionary>() {
+            // Checked: a dictionary (its keys are strings).
+            let group: &NSDictionary<NSString, AnyObject> = unsafe { &*(group as *const NSDictionary as *const _) };
+            for inner in group.allKeys() {
+                if let Some(value) = group.objectForKey(&inner).as_deref().and_then(text) {
+                    out.insert(format!("{key}.{inner}"), value);
+                }
+            }
+        } else if let Some(value) = text(&value) {
+            out.insert(key.to_string(), value);
+        }
+    }
+    Some(out)
+}
+
 /// "2026:11:04 10:15:30" (local time) as a moment.
 pub fn parse_exif(text: &str) -> Option<SystemTime> {
     let number = |range: std::ops::Range<usize>| text.get(range)?.trim().parse::<i32>().ok();

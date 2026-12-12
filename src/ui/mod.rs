@@ -29,6 +29,7 @@ mod permissions;
 mod preview;
 mod promises;
 mod remote_edit;
+mod rename_history;
 mod search;
 mod settings_window;
 mod sidebar;
@@ -993,6 +994,7 @@ fn main_menu(
         Command::Rename,
         Command::MultiRename,
         Command::DownloadSubtitles,
+        Command::RenameHistory,
         Command::Duplicate,
         Command::Compress,
     ] {
@@ -1491,6 +1493,7 @@ pub fn run_command(command: Command, pane: Option<usize>) {
         Command::FindDuplicates => duplicates_window::open(pane.location()),
         Command::EnvironmentVariables => env_window::open(),
         Command::DownloadSubtitles => subtitles::download(pane.target_paths()),
+        Command::RenameHistory => rename_history::show(),
         Command::SyncBrowsing => toggle_sync_browsing(),
         Command::ExpandPreview => toggle_preview_expanded(),
         Command::ToggleFilters => update_settings(|s| s.filters_on = !s.filters_on),
@@ -3274,10 +3277,25 @@ fn rename_entries(
             media: None,
         })
         .collect();
-    let Some(planned) = multi_rename::show(items, existing, initial) else { return };
+    let Some(chosen) = multi_rename::show(items, existing, initial, local.then(|| dir.clone())) else { return };
+    let planned = chosen.planned;
+    let extras = chosen.extras;
     let changed = planned.iter().filter(|p| p.changes()).count();
     std::thread::spawn(move || {
         let (done, failed) = crate::rename::apply(&fs, &dir, &planned);
+        if fs.is_local() {
+            crate::rename::remember(&dir, &planned, &done);
+        }
+        // Posters and NFO files for the videos renamed (or already named).
+        let mut extras_failed = Vec::new();
+        for (name, fields, database) in &extras {
+            let video = dir.join(name);
+            if video.exists()
+                && let Err(e) = crate::media::extras::save(&video, fields, *database)
+            {
+                extras_failed.push(format!("{name}: {e}"));
+            }
+        }
         DispatchQueue::main().exec_async(move || {
             let Some(app) = app() else { return };
             // Undo: each renamed item back to its old name.
@@ -3299,6 +3317,9 @@ fn rename_entries(
             if !failed.is_empty() {
                 let detail = failed.iter().map(|(name, e)| format!("{name}: {e}")).collect::<Vec<_>>().join("\n");
                 dialogs::show_error(format!("{} of {changed} items could not be renamed.", failed.len()), detail);
+            }
+            if !extras_failed.is_empty() {
+                dialogs::show_error("Some posters or NFO files could not be saved.".into(), extras_failed.join("\n"));
             }
         });
     });
@@ -3711,7 +3732,10 @@ fn sync_folders(sides: Option<(sync_window::Side, sync_window::Side, crate::fs::
                 let more =
                     if failed.len() > 8 { format!("\n\u{2026}and {} more", failed.len() - 8) } else { String::new() };
                 let list: Vec<String> = failed.iter().take(8).cloned().collect();
-                dialogs::show_error(format!("{} items could not be synced.", failed.len()), list.join("\n") + &more);
+                dialogs::show_error(
+                    format!("{} items could not be synced.", failed.len()),
+                    list.join("\n") + more.as_str(),
+                );
             }
         });
     });

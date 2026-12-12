@@ -141,6 +141,7 @@ pub enum Command {
     ShowItemInfo,
     EnvironmentVariables,
     DownloadSubtitles,
+    RenameHistory,
 }
 
 impl Command {
@@ -351,6 +352,7 @@ impl Command {
         Command::ShowItemInfo,
         Command::EnvironmentVariables,
         Command::DownloadSubtitles,
+        Command::RenameHistory,
     ];
 
     pub fn tag(self) -> isize {
@@ -515,6 +517,7 @@ impl Command {
             Command::ShowItemInfo => "Show Item Info",
             Command::EnvironmentVariables => "Environment Variables\u{2026}",
             Command::DownloadSubtitles => "Download Subtitles\u{2026}",
+            Command::RenameHistory => "Rename History\u{2026}",
         }
     }
 
@@ -662,7 +665,8 @@ impl Command {
             | Command::NewFolderInOther
             | Command::ShowItemInfo
             | Command::EnvironmentVariables
-            | Command::DownloadSubtitles => ("", cmd),
+            | Command::DownloadSubtitles
+            | Command::RenameHistory => ("", cmd),
             // Option-Command-W, as in Safari.
             Command::CloseOtherTabs => ("w", cmd | NSEventModifierFlags::Option),
             // F3, as in Total Commander (also handled in the lists).
@@ -762,6 +766,7 @@ impl Command {
             FindDuplicates => "doc.on.doc.fill",
             EnvironmentVariables => "dollarsign.square",
             DownloadSubtitles => "captions.bubble",
+            RenameHistory => "clock.arrow.circlepath",
             DiskUsage => "chart.pie",
             ShowDropStack => "tray.and.arrow.down",
             ToggleTerminal => "apple.terminal",

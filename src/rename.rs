@@ -115,6 +115,28 @@ pub enum Rule {
         #[serde(default)]
         database: crate::media::online::Database,
     },
+    /// A script (Rhai) that returns the new text: it has `name` (the text),
+    /// `ext`, `index` (from 0), `number` (from 1), and `count`.
+    Script {
+        code: String,
+    },
+    /// New names from a list, in order (items past its end keep theirs).
+    List {
+        #[serde(default)]
+        names: Vec<String>,
+    },
+}
+
+/// The most steps a script may take for each name (a loop cannot hang).
+const SCRIPT_STEPS: u64 = 200_000;
+
+fn script_engine() -> rhai::Engine {
+    let mut engine = rhai::Engine::new();
+    engine.set_max_operations(SCRIPT_STEPS);
+    engine.set_max_string_size(4096);
+    engine.set_max_array_size(10_000);
+    engine.set_max_call_levels(32);
+    engine
 }
 
 fn media_format() -> String {
@@ -148,6 +170,10 @@ pub struct Step {
     pub rule: Rule,
     #[serde(default)]
     pub scope: Scope,
+    /// Only for items matching these patterns ("*.jpg; *.png"); empty:
+    /// every item.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub only: String,
 }
 
 /// Saved rules, in settings.
@@ -188,7 +214,9 @@ impl Problem {
     pub fn describe(&self) -> &'static str {
         match self {
             Problem::Empty => "The new name is empty.",
-            Problem::Invalid => "Names cannot contain \u{201c}/\u{201d} or \u{201c}:\u{201d}.",
+            Problem::Invalid => {
+                "Names cannot contain \u{201c}:\u{201d}, and folders in them (\u{201c}/\u{201d}) cannot be empty, \u{201c}.\u{201d}, or \u{201c}..\u{201d}."
+            }
             Problem::Duplicate => "Another item gets the same name.",
             Problem::Taken => "An item with this name is already in the folder.",
         }
@@ -214,10 +242,18 @@ fn split_name(name: &str, folder: bool) -> (String, String) {
     if folder {
         return (name.to_string(), String::new());
     }
-    match name.rfind('.') {
-        Some(dot) if dot > 0 && dot + 1 < name.len() => (name[..dot].to_string(), name[dot + 1..].to_string()),
+    // In "Show/Season 1/Episode.mkv", only the last part has the extension.
+    let start = name.rfind('/').map_or(0, |slash| slash + 1);
+    match name[start..].rfind('.').map(|dot| start + dot) {
+        Some(dot) if dot > start && dot + 1 < name.len() => (name[..dot].to_string(), name[dot + 1..].to_string()),
         _ => (name.to_string(), String::new()),
     }
+}
+
+/// A new name is valid: no ":", and when it has folders ("Show/Season
+/// 1/Episode.mkv"), none of them empty, "." or "..".
+fn valid_name(name: &str) -> bool {
+    !name.contains(':') && name.split('/').all(|part| !part.trim().is_empty() && part != "." && part != "..")
 }
 
 fn join_name(stem: &str, extension: &str) -> String {
@@ -325,6 +361,8 @@ pub fn format_date(format: &str, time: SystemTime) -> String {
 /// A rule ready to apply (with its pattern compiled).
 enum Ready<'a> {
     Pattern(regex::Regex, &'a str),
+    /// A compiled script, and the first error it gave.
+    Script(Box<rhai::Engine>, rhai::AST, std::cell::RefCell<Option<String>>),
     Other(&'a Rule),
 }
 
@@ -349,6 +387,12 @@ fn prepare(steps: &[Step]) -> Result<Vec<(Ready<'_>, Scope)>, String> {
                     crate::media::format::render(format, &Default::default())?;
                     Ready::Other(&step.rule)
                 }
+                Rule::Script { code } if code.trim().is_empty() => Ready::Other(&step.rule),
+                Rule::Script { code } => {
+                    let engine = script_engine();
+                    let ast = engine.compile(code).map_err(|e| format!("The script has a mistake: {e}"))?;
+                    Ready::Script(Box::new(engine), ast, std::cell::RefCell::new(None))
+                }
                 other => Ready::Other(other),
             };
             Ok((ready, step.scope))
@@ -356,8 +400,29 @@ fn prepare(steps: &[Step]) -> Result<Vec<(Ready<'_>, Scope)>, String> {
         .collect()
 }
 
-fn apply_one(ready: &Ready, text: &str, index: usize, item: &Item, literal: bool) -> String {
+fn apply_one(ready: &Ready, text: &str, index: usize, item: &Item, literal: bool, count: usize) -> String {
     match ready {
+        Ready::Script(engine, ast, error) => {
+            let mut scope = rhai::Scope::new();
+            let extension = split_name(&item.name, item.folder).1;
+            scope.push("name", text.to_string());
+            scope.push("ext", extension);
+            scope.push("index", index as i64);
+            scope.push("number", index as i64 + 1);
+            scope.push("count", count as i64);
+            scope.push("folder", item.folder);
+            match engine.eval_ast_with_scope::<rhai::Dynamic>(&mut scope, ast) {
+                Ok(value) if value.is_string() || value.is_char() => value.to_string(),
+                Ok(value) if value.is_unit() => text.to_string(),
+                Ok(value) => value.to_string(),
+                Err(e) => {
+                    error
+                        .borrow_mut()
+                        .get_or_insert_with(|| format!("The script stopped at \u{201c}{}\u{201d}: {e}", item.name));
+                    text.to_string()
+                }
+            }
+        }
         Ready::Pattern(regex, with) => {
             if literal {
                 regex.replace_all(text, regex::NoExpand(with)).into_owned()
@@ -400,68 +465,112 @@ fn apply_one(ready: &Ready, text: &str, index: usize, item: &Item, literal: bool
                 place(text, &with_separator(&date, separator, *at), *at)
             }
             Rule::Media { format, database } => media_name(text, item, format, *database),
+            Rule::Script { .. } => text.to_string(),
+            Rule::List { names } => match names.get(index) {
+                Some(name) if !name.trim().is_empty() => name.trim().to_string(),
+                _ => text.to_string(),
+            },
         },
     }
 }
 
-/// A Media rule's new name for `text` (unchanged for folders, and while a
-/// lookup is missing or found nothing).
+/// A Media rule's new name for `text` (unchanged for files it does not
+/// name, and while a lookup is missing or found nothing). The item's
+/// looked-up fields (what the file says, and a database) go over what
+/// the name says.
 fn media_name(text: &str, item: &Item, format: &str, database: crate::media::online::Database) -> String {
     use crate::media::{format as pattern, online::Database, parse};
-    // Videos and subtitles only.
     let extension = split_name(&item.name, item.folder).1;
-    if item.folder || !(parse::is_video(&extension) || parse::is_subtitle(&extension)) {
+    if item.folder || !database.names(&extension) {
         return text.to_string();
     }
-    let fields = match database {
-        Database::FileName => pattern::from_release(&parse::parse(text)),
-        _ => match item.media.as_deref() {
-            Some(Ok(fields)) => fields.clone(),
-            _ => return text.to_string(),
-        },
+    let mut fields = match database {
+        Database::Music | Database::Photos => pattern::Fields::new(),
+        _ => pattern::from_release(&parse::parse(text)),
     };
+    match item.media.as_deref() {
+        Some(Ok(found)) => fields.extend(found.clone()),
+        // Found nothing (or a CRC that does not match): left as it is.
+        Some(Err(_)) => return text.to_string(),
+        // Not looked up yet: online sources wait; the rest go by the name.
+        None if database.is_online() || matches!(database, Database::Music | Database::Photos) => {
+            return text.to_string();
+        }
+        None => {}
+    }
     let Ok(mut name) = pattern::render(format, &fields) else { return text.to_string() };
     if name.is_empty() {
         return text.to_string();
     }
     // A subtitle on its own keeps its language ("Movie (2019).en").
-    let (_, language, kind) = parse::split_language(text);
-    for part in [language, kind].into_iter().flatten() {
-        name.push('.');
-        name.push_str(part);
+    if parse::is_subtitle(&extension) {
+        let (_, language, kind) = parse::split_language(text);
+        for part in [language, kind].into_iter().flatten() {
+            name.push('.');
+            name.push_str(part);
+        }
     }
     name
 }
 
-/// Media rules: subtitles go with their video. A subtitle in the batch
-/// whose name is a video's ("Movie.en.srt" with "Movie.mkv") takes the
-/// video's new name and keeps its language; subtitles in the folder that
-/// were not chosen are added. Returns how many were added.
-fn follow_videos(items: &[Item], planned: &mut Vec<Planned>, existing: &[String]) -> usize {
-    use crate::media::parse;
-    let stem_of = |name: &str| split_name(name, false);
-    let mut videos: HashMap<String, String> = HashMap::new();
+/// Files that belong to another ("Movie.en.srt", "Movie.nfo",
+/// "Movie-poster.jpg", "IMG_1.xmp", or "IMG_1.JPG" with "IMG_1.CR2"),
+/// as the part after the other's name: ".en.srt", "-poster.jpg".
+fn companion_suffix<'a>(name: &'a str, stem: &str) -> Option<&'a str> {
+    let lower = name.to_lowercase();
+    let stem_lower = stem.to_lowercase();
+    if !lower.starts_with(&stem_lower) || name.len() <= stem.len() {
+        return None;
+    }
+    let rest = &name[stem.len()..];
+    let (rest_stem, extension) = split_name(rest, false);
+    let extension = extension.to_lowercase();
+    let sidecar = rest_stem.is_empty();
+    let subtitle = crate::media::parse::is_subtitle(&extension) && {
+        let probe = format!("x{rest_stem}");
+        let (base, _, _) = crate::media::parse::split_language(&probe);
+        base == "x"
+    };
+    let artwork = matches!(extension.as_str(), "jpg" | "jpeg" | "png" | "webp" | "tbn")
+        && ["-poster", "-fanart", "-thumb", "-landscape", "-banner", "-clearlogo", "-clearart", "-disc"]
+            .iter()
+            .any(|tag| rest_stem.eq_ignore_ascii_case(tag));
+    (sidecar || subtitle || artwork).then_some(rest)
+}
+
+/// Media rules: companion files go with the file they belong to. One in
+/// the batch whose name is a renamed file's ("Movie.en.srt" with
+/// "Movie.mkv") takes that file's new name and keeps the rest; companions
+/// in the folder that were not chosen are added. Returns how many were
+/// added.
+fn follow_companions(items: &[Item], planned: &mut Vec<Planned>, existing: &[String]) -> usize {
+    let stem_of = |name: &str| split_name(name, false).0;
+    // Renamed files (not companions themselves): old stem to new stem.
+    let mut leaders: Vec<(String, String)> = Vec::new();
     for (item, p) in items.iter().zip(planned.iter()) {
-        let (old_stem, extension) = stem_of(&item.name);
-        if !item.folder && parse::is_video(&extension) && p.changes() {
-            videos.insert(old_stem.to_lowercase(), stem_of(&p.new).0);
+        let (_, extension) = split_name(&item.name, item.folder);
+        let media = crate::media::parse::is_video(&extension)
+            || crate::media::local::is_audio(&extension)
+            || crate::media::local::is_photo(&extension);
+        if !item.folder && media && p.changes() {
+            leaders.push((stem_of(&item.name), stem_of(&p.new)));
         }
     }
-    if videos.is_empty() {
+    if leaders.is_empty() {
         return 0;
     }
-    // "Movie.en.forced" follows "Movie": the part after the video's name stays.
+    // The longest matching name first ("Movie 2" before "Movie").
+    leaders.sort_by_key(|(old, _)| std::cmp::Reverse(old.len()));
     let follow = |name: &str| -> Option<String> {
-        let (stem, extension) = stem_of(name);
-        if !parse::is_subtitle(&extension) {
-            return None;
-        }
-        let (base, _, _) = parse::split_language(&stem);
-        let new = videos.get(&base.to_lowercase())?;
-        Some(format!("{new}{}.{extension}", &stem[base.len()..]))
+        leaders.iter().find_map(|(old, new)| companion_suffix(name, old).map(|rest| format!("{new}{rest}")))
     };
+    let leader_names: HashSet<String> =
+        items.iter().zip(planned.iter()).filter(|(_, p)| p.changes()).map(|(i, _)| i.name.to_lowercase()).collect();
     for (item, p) in items.iter().zip(planned.iter_mut()) {
+        let (_, extension) = split_name(&item.name, item.folder);
+        let is_leader = crate::media::parse::is_video(&extension) || crate::media::local::is_audio(&extension);
         if !item.folder
+            && !is_leader
             && let Some(new) = follow(&item.name)
         {
             p.new = new;
@@ -470,7 +579,8 @@ fn follow_videos(items: &[Item], planned: &mut Vec<Planned>, existing: &[String]
     let chosen: HashSet<String> = items.iter().map(|i| i.name.to_lowercase()).collect();
     let mut added = 0;
     for name in existing {
-        if chosen.contains(&name.to_lowercase()) {
+        let lower = name.to_lowercase();
+        if chosen.contains(&lower) || leader_names.contains(&lower) {
             continue;
         }
         if let Some(new) = follow(name) {
@@ -485,6 +595,13 @@ fn follow_videos(items: &[Item], planned: &mut Vec<Planned>, existing: &[String]
 /// `existing` is every name in the folder. Errors are bad rules.
 pub fn plan(items: &[Item], steps: &[Step], existing: &[String]) -> Result<Vec<Planned>, String> {
     let ready = prepare(steps)?;
+    let only: Vec<Option<crate::fs::glob::Patterns>> = steps
+        .iter()
+        .map(|s| {
+            let patterns = crate::fs::glob::Patterns::new(&s.only);
+            (!patterns.is_empty()).then_some(patterns)
+        })
+        .collect();
     // Names whose part before the extension ends up empty (".txt").
     let mut empty_stems = Vec::with_capacity(items.len());
     let mut planned: Vec<Planned> = items
@@ -492,16 +609,21 @@ pub fn plan(items: &[Item], steps: &[Step], existing: &[String]) -> Result<Vec<P
         .enumerate()
         .map(|(index, item)| {
             let (mut stem, mut extension) = split_name(&item.name, item.folder);
-            for ((rule, scope), step) in ready.iter().zip(steps) {
+            for (((rule, scope), step), only) in ready.iter().zip(steps).zip(&only) {
+                if only.as_ref().is_some_and(|p| !p.matches(&item.name)) {
+                    continue;
+                }
                 let literal = matches!(step.rule, Rule::Replace { matching, .. } if matching != Match::Regex);
                 // A media name replaces the name; the extension stays.
                 let scope = if matches!(step.rule, Rule::Media { .. }) { &Scope::Name } else { scope };
                 match scope {
-                    Scope::Name => stem = apply_one(rule, &stem, index, item, literal),
-                    Scope::Extension if !item.folder => extension = apply_one(rule, &extension, index, item, literal),
+                    Scope::Name => stem = apply_one(rule, &stem, index, item, literal, items.len()),
+                    Scope::Extension if !item.folder => {
+                        extension = apply_one(rule, &extension, index, item, literal, items.len())
+                    }
                     Scope::Extension => {}
                     Scope::Whole => {
-                        let whole = apply_one(rule, &join_name(&stem, &extension), index, item, literal);
+                        let whole = apply_one(rule, &join_name(&stem, &extension), index, item, literal, items.len());
                         (stem, extension) = split_name(&whole, item.folder);
                     }
                 }
@@ -510,8 +632,16 @@ pub fn plan(items: &[Item], steps: &[Step], existing: &[String]) -> Result<Vec<P
             Planned { old: item.name.clone(), new: join_name(&stem, &extension), problem: None }
         })
         .collect();
+    // A script that failed is a bad rule (its message says where).
+    for (rule, _) in &ready {
+        if let Ready::Script(_, _, error) = rule
+            && let Some(error) = error.borrow_mut().take()
+        {
+            return Err(error);
+        }
+    }
     if steps.iter().any(|s| matches!(s.rule, Rule::Media { .. })) {
-        let added = follow_videos(items, &mut planned, existing);
+        let added = follow_companions(items, &mut planned, existing);
         empty_stems.extend(std::iter::repeat_n(false, added));
     }
 
@@ -526,7 +656,7 @@ pub fn plan(items: &[Item], steps: &[Step], existing: &[String]) -> Result<Vec<P
     for (p, empty_stem) in planned.iter_mut().zip(empty_stems) {
         p.problem = if empty_stem || p.new.trim().is_empty() {
             Some(Problem::Empty)
-        } else if p.new.contains('/') || p.new.contains(':') || p.new == "." || p.new == ".." {
+        } else if !valid_name(&p.new) {
             Some(Problem::Invalid)
         } else if counts.get(&key(&p.new)).copied().unwrap_or(0) > 1 {
             Some(Problem::Duplicate)
@@ -537,6 +667,30 @@ pub fn plan(items: &[Item], steps: &[Step], existing: &[String]) -> Result<Vec<P
         };
     }
     Ok(planned)
+}
+
+/// The folders a new name puts the item in ("Show/Season 1/…"), made
+/// if missing; nothing already there is replaced.
+fn make_folders(fs: &FsRef, dir: &Path, new: &str) -> io::Result<()> {
+    if !new.contains('/') {
+        return Ok(());
+    }
+    let target = dir.join(new);
+    if fs.stat(&target).is_ok() {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "An item with this name is already there."));
+    }
+    let mut folder = dir.to_path_buf();
+    for part in Path::new(new).parent().into_iter().flat_map(Path::components) {
+        folder.push(part);
+        match fs.stat(&folder) {
+            Ok(entry) if entry.is_folder_like() => {}
+            Ok(_) => {
+                return Err(io::Error::new(io::ErrorKind::AlreadyExists, "A file has the name of a folder in it."));
+            }
+            Err(_) => fs.create_dir(&folder)?,
+        }
+    }
+    Ok(())
 }
 
 /// Renames in `dir` as planned (only changed names without problems).
@@ -562,8 +716,9 @@ pub fn apply(fs: &FsRef, dir: &Path, planned: &[Planned]) -> (Vec<PathBuf>, Vec<
                 Err(e) => failed.push((p.old.clone(), e)),
             }
         } else {
-            match fs.rename(&from, &dir.join(&p.new)) {
-                Ok(()) => done.push(dir.join(&p.new)),
+            let to = dir.join(&p.new);
+            match make_folders(fs, dir, &p.new).and_then(|()| fs.rename(&from, &to)) {
+                Ok(()) => done.push(to),
                 Err(e) => failed.push((p.old.clone(), e)),
             }
         }
@@ -591,6 +746,97 @@ pub fn apply(fs: &FsRef, dir: &Path, planned: &[Planned]) -> (Vec<PathBuf>, Vec<
     (done, failed)
 }
 
+/// A batch of renames, kept so it can be put back later (File > Rename
+/// History): when, in which folder on the Mac, and each (old, new) name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Batch {
+    pub time: u64,
+    pub folder: PathBuf,
+    pub pairs: Vec<(String, String)>,
+}
+
+/// Where the history is: one batch a line, the newest last.
+fn history_file() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join("forkz").join("rename-history.jsonl"))
+}
+
+/// The most batches kept.
+const HISTORY_LIMIT: usize = 500;
+
+/// Adds a batch to the history (renames on the Mac only).
+pub fn remember(folder: &Path, planned: &[Planned], done: &[PathBuf]) {
+    let Some(file) = history_file() else { return };
+    remember_in(&file, folder, planned, done);
+}
+
+fn remember_in(file: &Path, folder: &Path, planned: &[Planned], done: &[PathBuf]) {
+    let pairs: Vec<(String, String)> = planned
+        .iter()
+        .filter(|p| p.changes() && done.contains(&folder.join(&p.new)))
+        .map(|p| (p.old.clone(), p.new.clone()))
+        .collect();
+    if pairs.is_empty() {
+        return;
+    }
+    let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let mut batches = history_in(file);
+    batches.push(Batch { time, folder: folder.to_path_buf(), pairs });
+    let start = batches.len().saturating_sub(HISTORY_LIMIT);
+    write_history(file, &batches[start..]);
+}
+
+fn write_history(file: &Path, batches: &[Batch]) {
+    let text: String = batches.iter().filter_map(|b| serde_json::to_string(b).ok()).map(|l| l + "\n").collect();
+    if let Some(parent) = file.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Err(e) = std::fs::write(file, text) {
+        tracing::warn!("could not keep the rename history: {e}");
+    }
+}
+
+/// The batches kept, the oldest first.
+pub fn history() -> Vec<Batch> {
+    history_file().map(|f| history_in(&f)).unwrap_or_default()
+}
+
+fn history_in(file: &Path) -> Vec<Batch> {
+    std::fs::read_to_string(file)
+        .map(|text| text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect())
+        .unwrap_or_default()
+}
+
+/// Puts a batch's old names back (where the new ones still are, and the
+/// old ones are free), and forgets it. Returns what was put back and the
+/// failures.
+pub fn revert(batch: &Batch) -> (Vec<PathBuf>, Vec<(String, io::Error)>) {
+    let Some(file) = history_file() else { return (Vec::new(), Vec::new()) };
+    revert_in(&file, batch)
+}
+
+fn revert_in(file: &Path, batch: &Batch) -> (Vec<PathBuf>, Vec<(String, io::Error)>) {
+    let mut done = Vec::new();
+    let mut failed = Vec::new();
+    for (old, new) in &batch.pairs {
+        let from = batch.folder.join(new);
+        let to = batch.folder.join(old);
+        let result = if from.symlink_metadata().is_err() {
+            Err(io::Error::new(io::ErrorKind::NotFound, "It is no longer there."))
+        } else if to.symlink_metadata().is_ok() && !old.eq_ignore_ascii_case(new) {
+            Err(io::Error::new(io::ErrorKind::AlreadyExists, "Something else has its old name now."))
+        } else {
+            std::fs::rename(&from, &to)
+        };
+        match result {
+            Ok(()) => done.push(to),
+            Err(e) => failed.push((new.clone(), e)),
+        }
+    }
+    let rest: Vec<Batch> = history_in(file).into_iter().filter(|b| b != batch).collect();
+    write_history(file, &rest);
+    (done, failed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -610,7 +856,7 @@ mod tests {
     }
 
     fn step(rule: Rule) -> Step {
-        Step { rule, scope: Scope::Name }
+        Step { rule, scope: Scope::Name, only: String::new() }
     }
 
     fn new_names(names: &[&str], steps: &[Step]) -> Vec<String> {
@@ -720,8 +966,13 @@ mod tests {
         assert!(planned.iter().all(|p| p.problem == Some(Problem::Duplicate)));
         let planned = plan(&items(&["a.txt"]), &[to("")], &[]).unwrap();
         assert_eq!(planned[0].problem, Some(Problem::Empty));
-        let planned = plan(&items(&["a.txt"]), &[to("x/y")], &[]).unwrap();
-        assert_eq!(planned[0].problem, Some(Problem::Invalid));
+        for bad in ["x//y", "../y", "x:y"] {
+            let planned = plan(&items(&["a.txt"]), &[to(bad)], &[]).unwrap();
+            assert_eq!(planned[0].problem, Some(Problem::Invalid), "{bad}");
+        }
+        // A folder in the name is a folder to put it in.
+        let planned = plan(&items(&["a.txt"]), &[to("Folder/b")], &[]).unwrap();
+        assert_eq!((planned[0].new.as_str(), planned[0].problem.as_ref()), ("Folder/b.txt", None));
         // Taken by an item that is not being renamed (whatever its case).
         let existing = vec!["a.txt".to_string(), "B.TXT".to_string()];
         let planned = plan(&items(&["a.txt"]), &[to("b")], &existing).unwrap();
@@ -778,9 +1029,14 @@ mod tests {
                         at: Place::Start,
                     },
                     scope: Scope::Name,
+                    only: String::new(),
                 },
-                Step { rule: Rule::Case { to: Case::Lower }, scope: Scope::Extension },
-                Step { rule: Rule::Insert { text: "x".into(), at: Place::Index(2) }, scope: Scope::Whole },
+                Step { rule: Rule::Case { to: Case::Lower }, scope: Scope::Extension, only: String::new() },
+                Step {
+                    rule: Rule::Insert { text: "x".into(), at: Place::Index(2) },
+                    scope: Scope::Whole,
+                    only: String::new(),
+                },
             ],
         };
         let text = toml::to_string(&Holder { preset: vec![preset.clone()] }).unwrap();
@@ -793,6 +1049,7 @@ mod tests {
         let steps = vec![Step {
             rule: Rule::Media { format: "{n} - {s00e00}".into(), database: crate::media::online::Database::FileName },
             scope: Scope::Whole,
+            only: String::new(),
         }];
         let chosen = items(&["the.show.s01e02.720p.mkv", "the.show.s01e02.720p.en.srt", "notes.txt", "Folder"]);
         let existing: Vec<String> = [
@@ -830,6 +1087,7 @@ mod tests {
         let steps = vec![Step {
             rule: Rule::Media { format: "{n} ({y})".into(), database: crate::media::online::Database::Tmdb },
             scope: Scope::Name,
+            only: String::new(),
         }];
         let planned = plan(&found, &steps, &[]).unwrap();
         assert_eq!((planned[0].new.as_str(), planned[1].new.as_str()), ("Real Name (1999).mkv", "unknown.mkv"));
@@ -837,7 +1095,45 @@ mod tests {
         let bad = vec![Step {
             rule: Rule::Media { format: "{nope}".into(), database: Default::default() },
             scope: Scope::Name,
+            only: String::new(),
         }];
         assert!(plan(&found, &bad, &[]).is_err());
+    }
+
+    #[test]
+    fn scripts_and_lists() {
+        let script = |code: &str| step(Rule::Script { code: code.into() });
+        assert_eq!(new_names(&["a.txt", "b.txt"], &[script("`${number}-${name.to_upper()}`")]), ["1-A.txt", "2-B.txt"]);
+        assert_eq!(
+            new_names(&["photo.JPG"], &[script("if ext == \"JPG\" { \"x\" + name } else { name }")]),
+            ["xphoto.JPG"]
+        );
+        // A mistake, and a loop that would never end, are errors, not hangs.
+        assert!(plan(&items(&["a.txt"]), &[script("name +")], &[]).is_err());
+        let endless = plan(&items(&["a.txt"]), &[script("loop { }")], &[]);
+        assert!(endless.unwrap_err().contains("a.txt"));
+        let list = step(Rule::List { names: vec!["One".into(), " Two ".into()] });
+        assert_eq!(new_names(&["a.txt", "b.txt", "c.txt"], &[list]), ["One.txt", "Two.txt", "c.txt"]);
+    }
+
+    #[test]
+    fn keeps_and_reverts_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("history.jsonl");
+        let folder = dir.path().join("photos");
+        std::fs::create_dir_all(folder.join("2026")).unwrap();
+        std::fs::write(folder.join("2026/b.jpg"), "").unwrap();
+        let planned = vec![
+            Planned { old: "a.jpg".into(), new: "2026/b.jpg".into(), problem: None },
+            Planned { old: "same.jpg".into(), new: "same.jpg".into(), problem: None },
+        ];
+        remember_in(&file, &folder, &planned, &[folder.join("2026/b.jpg")]);
+        let batches = history_in(&file);
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0].pairs, [("a.jpg".to_string(), "2026/b.jpg".to_string())]);
+        let (done, failed) = revert_in(&file, &batches[0]);
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!(done, [folder.join("a.jpg")]);
+        assert!(folder.join("a.jpg").exists() && history_in(&file).is_empty());
     }
 }

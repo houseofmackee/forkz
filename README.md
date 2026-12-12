@@ -63,9 +63,22 @@ Archives (zip, tar, 7z, rar, iso, and more) open like folders: copy items out to
 
 Select several items and press Return (or Option-Command-R). Rules (replace, regular expressions, insert, remove, case, numbers, and dates, including when a photo or video was taken) stack, the preview shows every new name and any problems before anything changes, and presets keep rule sets for next time. Saved presets also appear in the sidebar: drop files on one, or click it, to rename the selection with it.
 
-#### Movies and TV episodes
+#### Movies, TV, music, and photos
 
-The Movie or Episode Name rule names videos the way FileBot does, from a pattern such as `{n} - {s00e00} - {t}` ("Breaking Bad - S01E02 - Cat's in the Bag"). Its fields come from the file name (title, year, season and episode, air date, resolution, source, codecs, HDR, and release group), and can be looked up: TV episodes on TVmaze (with the episode titles and air dates), and movies on TheMovieDB (the proper title and year). Point at the pattern for the list of fields; a field with no value leaves nothing behind, such as an empty "()". Subtitles go with their video: "Movie.en.srt" next to "Movie.mkv" takes the video's new name and keeps its language, whether or not it was selected. Files a database does not know keep their names, and the preview says why.
+The Media Name rule names files the way FileBot does, from a pattern such as `{n} - {s00e00} - {t}` ("Breaking Bad - S01E02 - Cat's in the Bag"). Its fields come from:
+
+- **the file name**: title, year, season and episode, air date, source, HDR, and release group;
+- **the file itself**, on the Mac: a video's resolution, codecs, audio channels, and length (read from MP4, MOV, and MKV files, so badly named files still say "1080p");
+- **TV episodes** on TVmaze or TheMovieDB (episode titles and air dates; anime-style numbers such as "Show - 27" count from the first episode), and **movies** on TheMovieDB (the proper title and year). When several shows or movies have the name (Doctor Who, 1963 and 2005), forkz asks which, once;
+- **songs' tags** (ID3, MP4, FLAC, and Ogg): `{artist}`, `{album}`, `{track}`, `{title}`, and more;
+- **photos' EXIF**: `{date}`, `{time}`, `{camera}`, `{lens}`, `{focal}`, `{aperture}`, `{iso}`, and the town and country they were taken in (`{city}`, `{country}`, from their GPS position);
+- **checksums**: `{crc32}` and `{md5}`. A CRC-32 already in a name ("[1A2B3C4D]") is checked, and a file that does not match keeps its name.
+
+A `/` in the pattern sorts files into folders, made as needed: `{n}/Season {s}/{n} - {s00e00} - {t}` builds a Plex or Jellyfin library, and `{artist}/{album}/{track} {title}` a music one. Point at the pattern for every field; a field with no value leaves nothing behind, such as an empty "()". Files that belong to another go with it: subtitles ("Movie.en.srt" keeps its language), NFO files and artwork ("Movie-poster.jpg"), XMP sidecars, and RAW+JPEG pairs, whether or not they were selected. Files a database does not know keep their names, and the preview says why. With a database, "Also save posters and NFO files" writes what Kodi, Plex, Emby, and Jellyfin read: an NFO for each movie or episode, and "tvshow.nfo" and "poster.jpg" for a series.
+
+Other rules: **Script** runs a small Rhai script for each name (`name`, `ext`, `index`, `number`, and `count`; for example `` `${number} ${name.to_upper()}` ``), limited in steps so a mistake cannot hang forkz. **Names from List** takes new names from a pasted list, one a line. Every rule can be limited to some files with **Only for** (`*.jpg; *.png`).
+
+File > Rename History puts back the old names of an earlier rename on the Mac, days later if need be (the latest 500 are kept).
 
 File > Download Subtitles finds the best subtitle for each selected video on OpenSubtitles (by the file's hash, which matches the exact release, and by its name) and saves it next to the video as "Video.en.srt". The language is asked for, starting with the Mac's. OpenSubtitles limits downloads per day; when the limit is reached, forkz offers to sign in to a free OpenSubtitles account, which raises it (the password can be kept in the Keychain).
 
@@ -261,7 +274,7 @@ Sites forkz already has are left as they are. Transmit's exports are in a privat
 
 ### Copying and syncing without a window
 
-`forkz copy`, `forkz sync`, and `forkz synclet` move files to and from servers with no window, for scripts and quick uploads. They use your saved sites, their passwords in the Keychain, and the server keys forkz trusts, as the app does.
+`forkz copy`, `forkz sync`, and `forkz synclet` move files to and from servers with no window, for scripts and quick uploads; `forkz rename` renames a folder's files with a saved Rename Multiple Items preset (where several shows have a name, it skips them and says so). They use your saved sites, their passwords in the Keychain, and the server keys forkz trusts, as the app does.
 
 ```sh
 forkz copy report.pdf notes.txt "Web Server:/var/www/files"   # files and folders into a folder
@@ -269,6 +282,8 @@ forkz sync --dry-run site/ mmg-staging.com:app/forkz          # what would chang
 forkz sync --hidden --delete site/ mmg-staging.com:app/forkz  # make the server's folder like site/
 forkz synclet Website                                         # a saved synclet, with its options
 forkz synclet Website --watch                                 # again after each change, until stopped
+forkz rename --preset "TV Library" ~/Downloads/TV --dry-run    # the new names a saved preset gives
+forkz rename --preset "TV Library" ~/Downloads/TV --watch      # rename downloads as they arrive
 ```
 
 - **Places:** a path on the Mac, `SITE:PATH` for a saved site (by its name; a relative path starts in the site's remote folder), or an address such as `sftp://me@host/var/www`. An address uses the saved site for that server if there is one.

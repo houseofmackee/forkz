@@ -558,7 +558,7 @@ impl PreviewPane {
     fn show_info(&self) {
         let Some(selection) = self.ivars().selection.borrow().clone() else { return };
         let key = Self::selection_key(&selection, 0)
-            + &selection.entries.iter().map(|e| format!("{:?}{}", e.modified, e.size)).collect::<String>();
+            + selection.entries.iter().map(|e| format!("{:?}{}", e.modified, e.size)).collect::<String>().as_str();
         if *self.ivars().shown.borrow() == key {
             return;
         }

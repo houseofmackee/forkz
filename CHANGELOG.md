@@ -7,6 +7,17 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+### Added
+
+- Rename Multiple Items sorts files into folders: a `/` in a new name, as in `{n}/Season {s}/{n} - {s00e00} - {t}`, makes the folders.
+- When several shows or movies have a name, forkz asks which one the files are of (once), instead of taking the first.
+- The Media Name rule (formerly Movie or Episode Name) reads videos themselves (resolution, codecs, channels, and length from MP4, MOV, and MKV files), songs' tags (ID3, MP4, FLAC, and Ogg), and photos' EXIF (camera, lens, settings, date, and the town and country from GPS). It also looks up TV episodes on TheMovieDB, numbers anime-style episodes from the first, and adds `{crc32}` and `{md5}` (a CRC-32 already in a name is checked).
+- Posters and NFO files for Kodi, Plex, Emby, and Jellyfin can be saved with renamed movies and episodes.
+- NFO files, artwork, XMP sidecars, and RAW+JPEG pairs go with the file they belong to, as subtitles do.
+- Script (Rhai) and Names from List rules, and Only for, which limits a rule to some files.
+- File > Rename History puts back the old names of an earlier rename.
+- `forkz rename --preset NAME FOLDER` renames with a saved preset from the command line; `--watch` renames files as they arrive.
+
 ## [0.34.0] - 2026-12-12
 
 ### Added

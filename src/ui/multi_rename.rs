@@ -9,10 +9,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSButton, NSColor, NSControlTextEditingDelegate, NSLayoutAttribute,
-    NSLineBreakMode, NSPopUpButton, NSScrollView, NSStackView, NSTableColumn, NSTableView, NSTableViewDataSource,
-    NSTableViewDelegate, NSTextField, NSTextFieldDelegate, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
-    NSWindowDelegate, NSWindowStyleMask,
+    NSApplication, NSBackingStoreType, NSButton, NSColor, NSControlStateValueOn, NSControlTextEditingDelegate,
+    NSLayoutAttribute, NSLineBreakMode, NSPopUpButton, NSScrollView, NSStackView, NSTableColumn, NSTableView,
+    NSTableViewDataSource, NSTableViewDelegate, NSTextField, NSTextFieldDelegate, NSUserInterfaceLayoutOrientation,
+    NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSEdgeInsets, NSInteger, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
@@ -23,28 +23,43 @@ use super::util::{mtm, ns};
 use crate::media::{self, online::Database};
 use crate::rename::{self, Case, DateSource, Item, Match, Place, Planned, Preset, Rule, Scope, Step};
 
-const KINDS: [&str; 7] = [
+const KINDS: [&str; 9] = [
     "Replace Text",
     "Insert Text",
     "Remove Characters",
     "Change Case",
     "Add Number",
     "Add Date",
-    "Movie or Episode Name",
+    "Media Name",
+    "Script",
+    "Names from List",
 ];
 
-/// Where a Movie or Episode Name rule gets its names.
-const DATABASES: [(&str, Database, &str); 3] = [
+const SCRIPT_HELP: &str = "A Rhai script that gives the new text. It has name (the text), ext, index (from 0), number (from 1), count, and folder.\nExamples: name.to_upper()    `${number} ${name}`    if ext == \"JPG\" { \"IMG \" + name } else { name }";
+
+/// Where a Media Name rule gets its fields.
+const DATABASES: [(&str, Database, &str); 6] = [
     ("From the File Name", Database::FileName, "{n} ({y}) - {s00e00}"),
     ("TV Episodes (TVmaze)", Database::TvMaze, "{n} - {s00e00} - {t}"),
+    ("TV Episodes (TheMovieDB)", Database::TmdbTv, "{n} - {s00e00} - {t}"),
     ("Movies (TheMovieDB)", Database::Tmdb, "{n} ({y})"),
+    ("Music (Tags)", Database::Music, "{artist} - {album} - {track} - {title}"),
+    ("Photos (EXIF)", Database::Photos, "{date} {time} {camera}"),
 ];
 
-/// Videos and subtitles: what a Movie or Episode Name rule renames.
-fn is_media(name: &str) -> bool {
+/// The files a Media Name rule with `database` names.
+fn is_named(database: Database, name: &str) -> bool {
     let extension =
         std::path::Path::new(name).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-    media::parse::is_video(&extension) || media::parse::is_subtitle(&extension)
+    database.names(&extension)
+}
+
+fn lookup_status(database: Database, done: usize, total: usize) -> String {
+    if database.is_online() {
+        format!("Looking up names on {}: {done} of {total}\u{2026}", database.label())
+    } else {
+        format!("Reading the files: {done} of {total}\u{2026}")
+    }
 }
 
 fn is_default_pattern(text: &str) -> bool {
@@ -68,7 +83,15 @@ fn options(kind: usize) -> &'static [&'static str] {
         1 => &["At Start", "At End", "At Position", "Instead of Name"],
         2 => &["From Start", "From End"],
         3 => &["lowercase", "UPPERCASE", "Title Case", "Sentence case"],
-        6 => &["From the File Name", "TV Episodes (TVmaze)", "Movies (TheMovieDB)"],
+        6 => &[
+            "From the File Name",
+            "TV Episodes (TVmaze)",
+            "TV Episodes (TheMovieDB)",
+            "Movies (TheMovieDB)",
+            "Music (Tags)",
+            "Photos (EXIF)",
+        ],
+        7 | 8 => &["-"],
         _ => &["At Start", "At End", "Instead of Name"],
     }
 }
@@ -83,6 +106,8 @@ fn fields(kind: usize, option: usize) -> (Option<&'static str>, Option<&'static 
         3 => (None, None, false),
         4 => (Some("Start (1)"), Some("Digits (1)"), true),
         6 => (Some("Pattern"), None, false),
+        7 => (Some("Script"), None, false),
+        8 => (None, None, false),
         _ => (Some("YYYY-MM-DD"), None, true),
     }
 }
@@ -106,9 +131,14 @@ struct Row {
     source: Retained<NSPopUpButton>,
     option: Retained<NSPopUpButton>,
     scope: Retained<NSPopUpButton>,
+    /// Only for items matching these patterns ("*.jpg").
+    only: Retained<NSTextField>,
     remove: Retained<NSButton>,
     /// The counter step (not shown; from presets).
     step: std::cell::Cell<i64>,
+    /// Names from List: the names, and the button that edits them.
+    list: RefCell<Vec<String>>,
+    list_button: Retained<NSButton>,
 }
 
 impl Row {
@@ -158,8 +188,10 @@ impl Row {
                 separator: separator.into(),
                 at: short_place,
             },
+            7 => Rule::Script { code: Self::text(&self.a) },
+            8 => Rule::List { names: self.list.borrow().clone() },
             6 => {
-                let (_, database, default) = DATABASES[option.min(2)];
+                let (_, database, default) = DATABASES[option.min(DATABASES.len() - 1)];
                 let format = Self::text(&self.a);
                 Rule::Media { format: if format.trim().is_empty() { default.into() } else { format }, database }
             }
@@ -176,7 +208,7 @@ impl Row {
             }
         };
         let scope = SCOPES.get(self.scope.indexOfSelectedItem().max(0) as usize).map_or(Scope::Name, |s| s.1);
-        Step { rule, scope }
+        Step { rule, scope, only: self.only.stringValue().to_string().trim().to_string() }
     }
 
     /// Shows the controls the kind needs.
@@ -199,14 +231,20 @@ impl Row {
         }
         self.separator.setHidden(!separator);
         self.source.setHidden(self.kind() != 5);
-        // A movie or episode name is the name; the extension stays.
+        // A media name is the name; the extension stays.
         let media = self.kind() == 6;
         self.scope.setHidden(media);
+        self.option.setHidden(matches!(self.kind(), 7 | 8));
+        self.list_button.setHidden(self.kind() != 8);
+        let count = self.list.borrow().len();
+        self.list_button.setTitle(&ns(&format!("Names ({count})\u{2026}")));
         if media {
             if is_default_pattern(&Self::text(&self.a)) {
-                self.a.setStringValue(&ns(DATABASES[self.option().min(2)].2));
+                self.a.setStringValue(&ns(DATABASES[self.option().min(DATABASES.len() - 1)].2));
             }
             self.a.setToolTip(Some(&ns(&pattern_help())));
+        } else if self.kind() == 7 {
+            self.a.setToolTip(Some(&ns(SCRIPT_HELP)));
         } else {
             self.a.setToolTip(None);
         }
@@ -248,6 +286,14 @@ impl Row {
                 self.select_separator(separator);
                 (4, PLACES_SHORT.iter().position(|p| p == at).unwrap_or(1))
             }
+            Rule::Script { code } => {
+                set(&self.a, code);
+                (7, 0)
+            }
+            Rule::List { names } => {
+                *self.list.borrow_mut() = names.clone();
+                (8, 0)
+            }
             Rule::Media { format, database } => {
                 set(&self.a, format);
                 (6, DATABASES.iter().position(|d| d.1 == *database).unwrap_or(0))
@@ -264,6 +310,7 @@ impl Row {
         self.option.selectItemAtIndex(option as isize);
         self.update_fields();
         self.scope.selectItemAtIndex(SCOPES.iter().position(|s| s.1 == step.scope).unwrap_or(0) as isize);
+        self.only.setStringValue(&ns(&step.only));
     }
 
     fn select_separator(&self, separator: &str) {
@@ -276,6 +323,8 @@ struct Ui {
     window: Retained<NSWindow>,
     /// The database's credit, under the rules when one is used.
     credit: Retained<NSTextField>,
+    /// Also save posters and NFO files (online lookups on the Mac).
+    extras: Retained<NSButton>,
     rules: Retained<NSStackView>,
     table: Retained<NSTableView>,
     status: Retained<NSTextField>,
@@ -292,6 +341,12 @@ struct State {
     looking_up: Option<(Database, usize, usize)>,
     /// Stops a running lookup (the window closed).
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The folder of the items, on the Mac (to read what files say).
+    dir: Option<std::path::PathBuf>,
+    /// The fields gathered beyond the usual (checksums, places).
+    extras: String,
+    /// Which match the user chose, when several had a name.
+    answers: std::sync::Arc<media::online::Answers>,
     items: Vec<Item>,
     existing: Vec<String>,
     rows: Vec<Row>,
@@ -341,6 +396,21 @@ define_class!(
         fn add_rule_action(&self, _sender: Option<&AnyObject>) {
             self.add_row(None);
             self.refresh();
+        }
+
+        #[unsafe(method(editList:))]
+        fn edit_list(&self, sender: &AnyObject) {
+            let mut names = None;
+            self.with_row(sender, |row| names = Some(row.list.borrow().clone()));
+            let Some(names) = names else { return };
+            let count = self.ivars().state.borrow().items.len();
+            if let Some(edited) = edit_names(&names, count) {
+                self.with_row(sender, |row| {
+                    *row.list.borrow_mut() = edited;
+                    row.update_fields();
+                });
+                self.refresh();
+            }
         }
 
         #[unsafe(method(removeRule:))]
@@ -413,6 +483,37 @@ define_class!(
     }
 );
 
+/// Edits the names of a Names from List rule: one a line, in the items'
+/// order. None if cancelled.
+fn edit_names(names: &[String], count: usize) -> Option<Vec<String>> {
+    let mtm = mtm();
+    let alert = objc2_app_kit::NSAlert::new(mtm);
+    alert.setMessageText(&ns("New names, one a line"));
+    alert.setInformativeText(&ns(&format!(
+        "In the order of the items ({count}). Paste a list from anywhere; items past its end keep their names."
+    )));
+    alert.addButtonWithTitle(&ns("OK"));
+    alert.addButtonWithTitle(&ns("Cancel"));
+    let scroll = objc2_app_kit::NSTextView::scrollableTextView(mtm);
+    scroll.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(420.0, 260.0)));
+    let text: Retained<objc2_app_kit::NSTextView> =
+        scroll.documentView().and_then(|v| v.downcast::<objc2_app_kit::NSTextView>().ok())?;
+    text.setString(&ns(&names.join("\n")));
+    text.setRichText(false);
+    alert.setAccessoryView(Some(&scroll));
+    alert.layout();
+    alert.window().setInitialFirstResponder(Some(&text));
+    if alert.runModal() != objc2_app_kit::NSAlertFirstButtonReturn {
+        return None;
+    }
+    let edited = text.string().to_string();
+    let mut lines: Vec<String> = edited.lines().map(|l| l.trim().to_string()).collect();
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    Some(lines)
+}
+
 fn popup(
     titles: &[&str],
     target: &RenameWindow,
@@ -463,9 +564,12 @@ impl RenameWindow {
 
     fn with_row(&self, sender: &AnyObject, f: impl FnOnce(&Row)) {
         let state = self.ivars().state.borrow();
-        if let Some(row) =
-            state.rows.iter().find(|r| same(&*r.kind, sender) || same(&*r.option, sender) || same(&*r.remove, sender))
-        {
+        if let Some(row) = state.rows.iter().find(|r| {
+            same(&*r.kind, sender)
+                || same(&*r.option, sender)
+                || same(&*r.remove, sender)
+                || same(&*r.list_button, sender)
+        }) {
             f(row);
         }
     }
@@ -486,17 +590,24 @@ impl RenameWindow {
         };
         let row = Row {
             kind: popup(&kinds, self, sel!(kindChanged:), mtm),
-            a: field(150.0),
+            a: field(230.0),
             b: field(120.0),
             separator: popup(&separators, self, sel!(ruleChanged:), mtm),
             source: popup(&DATE_SOURCES.iter().map(|d| d.0).collect::<Vec<_>>(), self, sel!(ruleChanged:), mtm),
             option: popup(&[], self, sel!(optionChanged:), mtm),
             scope: popup(&scopes, self, sel!(ruleChanged:), mtm),
+            only: field(90.0),
             remove: button("\u{2212}", self, sel!(removeRule:), mtm),
             step: std::cell::Cell::new(1),
+            list: RefCell::new(Vec::new()),
+            list_button: button("Names\u{2026}", self, sel!(editList:), mtm),
             view: NSStackView::new(mtm),
         };
         row.remove.setToolTip(Some(&ns("Remove this rule")));
+        row.only.setPlaceholderString(Some(&ns("Only for")));
+        row.only.setToolTip(Some(&ns(
+            "Only for names matching these patterns, such as *.jpg or *.mkv; *.png (empty: every item)",
+        )));
         for v in [
             view(&*row.kind),
             view(&*row.a),
@@ -505,6 +616,8 @@ impl RenameWindow {
             view(&*row.separator),
             view(&*row.option),
             view(&*row.scope),
+            view(&*row.list_button),
+            view(&*row.only),
             view(&*row.remove),
         ] {
             row.view.addArrangedSubview(&v);
@@ -547,17 +660,38 @@ impl RenameWindow {
     /// Plans again from the rules, and shows the result.
     fn refresh(&self) {
         let steps = self.steps();
-        let database = steps.iter().find_map(|s| match s.rule {
-            Rule::Media { database, .. } if database != Database::FileName => Some(database),
+        // What a Media Name rule needs gathered: a database, or (on the
+        // Mac) what the files say.
+        let media = steps.iter().find_map(|s| match &s.rule {
+            Rule::Media { database, format } => Some((*database, media::format::used(format))),
             _ => None,
         });
-        if let Some(database) = database {
-            self.look_up(database);
+        let local = self.ivars().state.borrow().dir.is_some();
+        let database = media.as_ref().map(|m| m.0).filter(|d| d.is_online() || local);
+        if let (Some(database), Some((_, uses))) = (database, &media) {
+            // Checksums and places are gathered only when used: when that
+            // changes, everything is gathered again.
+            let extras: Vec<&str> = ["crc32", "md5", "city", "region", "country", "place"]
+                .into_iter()
+                .filter(|f| uses.iter().any(|u| u == f))
+                .collect();
+            let extras = extras.join(",");
+            {
+                let mut state = self.ivars().state.borrow_mut();
+                if state.extras != extras && state.looking_up.is_none() {
+                    state.extras = extras;
+                    state.lookups.clear();
+                }
+            }
+            self.look_up(database, uses.clone());
         }
         self.show_credit(steps.iter().find_map(|s| match s.rule {
             Rule::Media { database, .. } => database.credit(),
             _ => None,
         }));
+        let saves_extras = local
+            && media.as_ref().is_some_and(|m| matches!(m.0, Database::TvMaze | Database::TmdbTv | Database::Tmdb));
+        self.ui().extras.setHidden(!saves_extras);
         {
             let mut state = self.ivars().state.borrow_mut();
             let items: Vec<Item> = state
@@ -601,7 +735,7 @@ impl RenameWindow {
         let (text, bad) = if let Some(error) = &state.error {
             (error.clone(), true)
         } else if let Some((database, done, total)) = state.looking_up {
-            (format!("Looking up names on {}: {done} of {total}\u{2026}", database.label()), true)
+            (lookup_status(database, done, total), true)
         } else if let Some(first) = problems.first() {
             let count =
                 if problems.len() == 1 { "1 problem".to_string() } else { format!("{} problems", problems.len()) };
@@ -646,48 +780,64 @@ impl RenameWindow {
 
     /// Looks up the files not looked up yet in `database`, in the
     /// background; the preview follows as the answers come.
-    fn look_up(&self, database: Database) {
-        let (names, releases, stop) = {
+    fn look_up(&self, database: Database, uses: Vec<String>) {
+        let (wanted, stop, answers) = {
             let state = self.ivars().state.borrow();
             if state.looking_up.is_some() {
                 return;
             }
-            let names: Vec<String> = state
+            let wanted: Vec<media::gather::Wanted> = state
                 .items
                 .iter()
-                .filter(|i| !i.folder && is_media(&i.name) && !state.lookups.contains_key(&(database, i.name.clone())))
-                .map(|i| i.name.clone())
-                .collect();
-            let releases: Vec<media::parse::Release> = names
-                .iter()
-                .map(|name| {
-                    let stem = std::path::Path::new(name).file_stem().map(|s| s.to_string_lossy().into_owned());
-                    media::parse::parse(&stem.unwrap_or_default())
+                .filter(|i| {
+                    !i.folder && is_named(database, &i.name) && !state.lookups.contains_key(&(database, i.name.clone()))
+                })
+                .map(|i| media::gather::Wanted {
+                    name: i.name.clone(),
+                    path: state.dir.as_ref().map(|d| d.join(&i.name)),
                 })
                 .collect();
-            (names, releases, state.stop.clone())
+            (wanted, state.stop.clone(), state.answers.clone())
         };
-        if names.is_empty() {
+        if wanted.is_empty() {
             return;
         }
-        let total = names.len();
+        let total = wanted.len();
         self.ivars().state.borrow_mut().looking_up = Some((database, 0, total));
         std::thread::spawn(move || {
-            let mut progress = |done: usize| {
+            let mut progress = |done: usize, of: usize| {
                 dispatch2::DispatchQueue::main().exec_async(move || {
                     if let Some(this) = CURRENT.with(|c| c.borrow().clone()) {
-                        this.ivars().state.borrow_mut().looking_up = Some((database, done, total));
+                        this.ivars().state.borrow_mut().looking_up = Some((database, done, of));
                         this.refresh_status_only();
                     }
                 });
             };
-            let results = media::online::look_up(database, &releases, &stop, &mut progress);
+            // Several matches: the user picks (on the main thread).
+            let mut choose = |question: &str, choices: &[String]| -> Option<usize> {
+                let (reply, answer) = std::sync::mpsc::channel();
+                let question = question.to_string();
+                let choices = choices.to_vec();
+                dispatch2::DispatchQueue::main().exec_async(move || {
+                    let names: Vec<&str> = choices.iter().map(String::as_str).collect();
+                    let chosen = dialogs::choose(
+                        &question,
+                        "Choose the one these files are of. Cancel leaves their names as they are.",
+                        "Choose",
+                        &names,
+                        0,
+                    );
+                    let _ = reply.send(chosen);
+                });
+                answer.recv().ok().flatten()
+            };
+            let results = media::gather::gather(database, &uses, &wanted, &stop, &mut progress, &mut choose, &answers);
             dispatch2::DispatchQueue::main().exec_async(move || {
                 let Some(this) = CURRENT.with(|c| c.borrow().clone()) else { return };
                 {
                     let mut state = this.ivars().state.borrow_mut();
-                    for (name, result) in names.into_iter().zip(results) {
-                        state.lookups.insert((database, name), std::sync::Arc::new(result));
+                    for (item, result) in wanted.into_iter().zip(results) {
+                        state.lookups.insert((database, item.name), std::sync::Arc::new(result));
                     }
                     state.looking_up = None;
                 }
@@ -700,9 +850,7 @@ impl RenameWindow {
     fn refresh_status_only(&self) {
         let state = self.ivars().state.borrow();
         if let Some((database, done, total)) = state.looking_up {
-            self.ui()
-                .status
-                .setStringValue(&ns(&format!("Looking up names on {}: {done} of {total}\u{2026}", database.label())));
+            self.ui().status.setStringValue(&ns(&lookup_status(database, done, total)));
         }
     }
 
@@ -827,6 +975,15 @@ impl RenameWindow {
         credit.setFont(Some(&objc2_app_kit::NSFont::systemFontOfSize(objc2_app_kit::NSFont::smallSystemFontSize())));
         credit.setTextColor(Some(&NSColor::secondaryLabelColor()));
         credit.setHidden(true);
+        let extras = unsafe {
+            NSButton::checkboxWithTitle_target_action(
+                &ns("Also save posters and NFO files (for Kodi, Plex, Emby, and Jellyfin)"),
+                None,
+                None,
+                mtm,
+            )
+        };
+        extras.setHidden(true);
 
         let table = NSTableView::initWithFrame(NSTableView::alloc(mtm), NSRect::ZERO);
         for (id, title) in [("old", "Name"), ("new", "New Name")] {
@@ -859,7 +1016,11 @@ impl RenameWindow {
         rename.setKeyEquivalent(&ns("\r"));
         let bottom = stack(&[view(&*status), view(&*cancel), view(&*rename)], false, mtm);
 
-        let content = stack(&[view(&*top), view(&*rules), view(&*credit), view(&*scroll), view(&*bottom)], true, mtm);
+        let content = stack(
+            &[view(&*top), view(&*rules), view(&*credit), view(&*extras), view(&*scroll), view(&*bottom)],
+            true,
+            mtm,
+        );
         content.setSpacing(12.0);
         content.setEdgeInsets(NSEdgeInsets { top: 16.0, left: 16.0, bottom: 16.0, right: 16.0 });
         for v in [view(&*scroll), view(&*bottom), view(&*rules)] {
@@ -868,7 +1029,8 @@ impl RenameWindow {
         }
         window.setContentView(Some(&content));
 
-        let _ = self.ivars().ui.set(Ui { window, credit, rules, table, status, rename, presets, delete_preset });
+        let _ =
+            self.ivars().ui.set(Ui { window, credit, extras, rules, table, status, rename, presets, delete_preset });
         self.fill_presets(None);
     }
 }
@@ -877,11 +1039,26 @@ impl RenameWindow {
 /// in their folder. Returns the plan if Rename was chosen.
 /// `initial`: rules to start with (a preset chosen in the command palette)
 /// instead of the last ones used.
-pub fn show(items: Vec<Item>, existing: Vec<String>, initial: Option<Vec<Step>>) -> Option<Vec<Planned>> {
+/// What Rename was chosen with: the plan, and the posters and NFO files
+/// to save (the new name, its fields, and their database).
+pub struct Chosen {
+    pub planned: Vec<Planned>,
+    pub extras: Vec<(String, media::format::Fields, Database)>,
+}
+
+/// `dir`: the items' folder when it is on the Mac (to read what files say).
+pub fn show(
+    items: Vec<Item>,
+    existing: Vec<String>,
+    initial: Option<Vec<Step>>,
+    dir: Option<std::path::PathBuf>,
+) -> Option<Chosen> {
     let mtm = mtm();
     let count = items.len();
-    let this = RenameWindow::alloc(mtm)
-        .set_ivars(Ivars { ui: OnceCell::new(), state: RefCell::new(State { items, existing, ..State::default() }) });
+    let this = RenameWindow::alloc(mtm).set_ivars(Ivars {
+        ui: OnceCell::new(),
+        state: RefCell::new(State { items, existing, dir, ..State::default() }),
+    });
     let this: Retained<RenameWindow> = unsafe { msg_send![super(this), init] };
     this.build(count);
     CURRENT.with(|c| *c.borrow_mut() = Some(this.clone()));
@@ -911,5 +1088,25 @@ pub fn show(items: Vec<Item>, existing: Vec<String>, initial: Option<Vec<Step>>)
     window.setDelegate(None);
     window.orderOut(None);
     let state = this.ivars().state.borrow();
-    (state.accepted && state.error.is_none()).then(|| state.planned.clone())
+    if !state.accepted || state.error.is_some() {
+        return None;
+    }
+    let mut extras = Vec::new();
+    let ui = this.ui();
+    if !ui.extras.isHidden() && ui.extras.state() == NSControlStateValueOn {
+        for planned in state.planned.iter().filter(|p| p.problem.is_none()) {
+            let extension = std::path::Path::new(&planned.old).extension().map(|e| e.to_string_lossy().into_owned());
+            if !extension.is_some_and(|e| media::parse::is_video(&e)) {
+                continue;
+            }
+            let found = state.lookups.iter().find_map(|((database, name), result)| match result.as_ref() {
+                Ok(fields) if *name == planned.old && database.is_online() => Some((fields.clone(), *database)),
+                _ => None,
+            });
+            if let Some((fields, database)) = found {
+                extras.push((planned.new.clone(), fields, database));
+            }
+        }
+    }
+    Some(Chosen { planned: state.planned.clone(), extras })
 }

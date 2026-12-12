@@ -9,7 +9,7 @@ use super::parse::Release;
 /// Field values by name ("n", "s00e00").
 pub type Fields = BTreeMap<String, String>;
 
-/// Every field, and what it is (for the help text).
+/// Every field, and what it is (for the help text), by kind.
 pub const FIELDS: &[(&str, &str)] = &[
     ("n", "series or movie name"),
     ("y", "year"),
@@ -17,24 +17,68 @@ pub const FIELDS: &[(&str, &str)] = &[
     ("e", "episode number (01)"),
     ("s00e00", "S01E02"),
     ("sxe", "1x02"),
+    ("absolute", "episode counted from the first (anime)"),
     ("t", "episode title"),
     ("d", "air date (2024-05-01)"),
-    ("vf", "resolution (1080p)"),
+    ("id", "the database\u{2019}s number for it"),
+    ("vf", "resolution (1080p, read from the file when it can be)"),
     ("source", "BluRay, WEB-DL, and so on"),
     ("vc", "video codec"),
-    ("ac", "audio"),
+    ("ac", "audio codec"),
+    ("af", "audio channels (5.1)"),
     ("hdr", "HDR10 or DV"),
+    ("duration", "length (1:52:03)"),
+    ("minutes", "length in minutes"),
     ("group", "release group"),
     ("lang", "subtitle language (en)"),
-    ("id", "the database's number for it"),
+    ("artist", "song artist"),
+    ("albumartist", "album artist"),
+    ("album", "album"),
+    ("track", "track number (03)"),
+    ("disc", "disc number"),
+    ("title", "song title"),
+    ("genre", "genre"),
+    ("camera", "camera (Canon EOS R5)"),
+    ("make", "camera maker"),
+    ("lens", "lens"),
+    ("iso", "ISO"),
+    ("focal", "focal length (35mm)"),
+    ("aperture", "aperture (f2.8)"),
+    ("date", "when the photo was taken (2026-11-04)"),
+    ("time", "and at what time (10.15.30)"),
+    ("width", "width in pixels"),
+    ("height", "height in pixels"),
+    ("city", "town where the photo was taken"),
+    ("region", "its state or region"),
+    ("country", "its country"),
+    ("place", "the town, or the place\u{2019}s name"),
+    ("crc32", "CRC-32 of the file (1A2B3C4D)"),
+    ("md5", "MD5 of the file"),
 ];
+
+/// The fields a pattern uses ("{n} - {t}" uses n and t).
+pub fn used(pattern: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = pattern;
+    while let Some(open) = rest.find('{') {
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else { break };
+        out.push(after[..close].trim().to_string());
+        rest = &after[close + 1..];
+    }
+    out
+}
 
 /// Patterns to start from: (label, pattern).
 pub const PRESETS: &[(&str, &str)] = &[
     ("Series - S01E02 - Title", "{n} - {s00e00} - {t}"),
     ("Series 1x02 Title", "{n} {sxe} {t}"),
+    ("Series in season folders", "{n}/Season {s}/{n} - {s00e00} - {t}"),
     ("Movie (Year)", "{n} ({y})"),
     ("Movie (Year) [1080p]", "{n} ({y}) [{vf}]"),
+    ("Movie in its own folder", "{n} ({y})/{n} ({y})"),
+    ("Artist/Album/03 Title", "{artist}/{album}/{track} {title}"),
+    ("Date Time Camera", "{date} {time} {camera}"),
 ];
 
 fn pad(n: u32) -> String {
@@ -87,6 +131,12 @@ fn safe(value: &str) -> String {
     value.replace(": ", " - ").replace([':', '/'], "-").replace(['\n', '\r', '\t'], " ")
 }
 
+/// Each folder of a name tidied on its own ("Show/Season /x" has an empty
+/// season: "Show/Season/x").
+fn tidy_path(text: &str) -> String {
+    text.split('/').map(tidy).collect::<Vec<_>>().join("/")
+}
+
 /// The pattern with the fields filled in. Unknown fields are an error.
 pub fn render(pattern: &str, fields: &Fields) -> Result<String, String> {
     let mut out = String::new();
@@ -105,7 +155,7 @@ pub fn render(pattern: &str, fields: &Fields) -> Result<String, String> {
         rest = &after[close + 1..];
     }
     out.push_str(rest);
-    Ok(tidy(&out))
+    Ok(tidy_path(&out))
 }
 
 /// Removes what empty fields leave: "()", "[]", doubled separators, and

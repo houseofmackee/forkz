@@ -10,6 +10,7 @@ pub mod mcp;
 pub mod media;
 pub mod pane;
 pub mod rename;
+pub mod rename_cli;
 pub mod schedule;
 pub mod settings;
 pub mod sites;

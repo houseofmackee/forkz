@@ -1,5 +1,5 @@
 //! forkz on the command line, with no window: `forkz copy`, `forkz sync`,
-//! and `forkz synclet`. They use the saved sites, their passwords in the
+//! and `forkz synclet` (and `forkz rename`, in rename_cli). They use the saved sites, their passwords in the
 //! Keychain, and the servers' keys forkz trusts, as the app does.
 //!
 //! A place is a path on the Mac, `SITE:PATH` for a saved site (by name),
@@ -34,6 +34,12 @@ Without a window:
       --watch                          keep running: sync again a few
                                        seconds after files change in its
                                        folder on the Mac
+  forkz rename --preset NAME FOLDER    Rename the files in FOLDER with a saved
+                                       Rename Multiple Items preset
+      --only 'PATTERNS'                only names matching (*.mkv;*.mp4)
+      --dry-run                        show the new names, rename nothing
+      --watch                          keep running: rename files as they
+                                       arrive in FOLDER
 
   A place is a path on the Mac, SITE:PATH for a saved site (by its name, as
   in mmg-staging.com:/var/www), or an address (sftp://user@host/path). A
@@ -43,7 +49,7 @@ Without a window:
 ";
 
 /// The commands this module runs.
-pub const COMMANDS: [&str; 3] = ["copy", "sync", "synclet"];
+pub const COMMANDS: [&str; 4] = ["copy", "sync", "synclet", "rename"];
 
 /// Runs a command (`args` starts with its name). Returns the exit code:
 /// 0 when everything worked, 1 when something failed, 2 for a mistake in
@@ -53,6 +59,9 @@ pub fn run(args: &[String]) -> u8 {
         Some((command, rest)) => (command.as_str(), rest),
         None => return usage("no command"),
     };
+    if command == "rename" {
+        return crate::rename_cli::run(rest);
+    }
     let options = match Options::parse(command, rest) {
         Ok(options) => options,
         Err(message) => return usage(&message),
