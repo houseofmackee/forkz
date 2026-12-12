@@ -3416,7 +3416,13 @@ fn with_activity(f: impl FnOnce(&Activity)) {
 
 /// What a finished job did, for the log.
 fn log_job(job: &Job, outcome: &Outcome) {
-    let what = match job.sources.as_slice() {
+    // Items on a volume without a Trash did not go there (forkz asks to
+    // delete them, and that is logged on its own).
+    let sources: Vec<PathBuf> = job.sources.iter().filter(|s| !outcome.no_trash.contains(s)).cloned().collect();
+    if sources.is_empty() && !outcome.no_trash.is_empty() {
+        return;
+    }
+    let what = match sources.as_slice() {
         [one] => format!("\u{201c}{}\u{201d}", title_of(one)),
         many => format!("{} items", many.len()),
     };
@@ -3548,6 +3554,27 @@ fn job_finished(id: isize, job: Job, outcome: Outcome, took: std::time::Duration
         }
     }
     activity::report_problems(&outcome);
+    if job.kind == JobKind::Trash && !outcome.no_trash.is_empty() && !outcome.cancelled {
+        offer_deleting(job.source_fs.clone(), outcome.no_trash, job.destination);
+    }
+}
+
+/// Items whose volume has no Trash (network shares, often): as Finder
+/// does, offers to delete them immediately.
+fn offer_deleting(fs: FsRef, paths: Vec<PathBuf>, folder: PathBuf) {
+    let (message, why) = match paths.as_slice() {
+        [one] => (
+            format!("\u{201c}{}\u{201d} cannot be moved to the Trash. Delete it immediately?", title_of(one)),
+            "Its volume has no Trash. You cannot undo this.".to_string(),
+        ),
+        many => (
+            format!("{} items cannot be moved to the Trash. Delete them immediately?", many.len()),
+            "Their volume has no Trash. You cannot undo this.".to_string(),
+        ),
+    };
+    if dialogs::confirm(&message, &why, "Delete", true) {
+        start_job(Job::between(JobKind::Delete, fs.clone(), paths, fs, folder));
+    }
 }
 
 thread_local! {

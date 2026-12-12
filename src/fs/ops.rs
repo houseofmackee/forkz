@@ -191,6 +191,9 @@ pub struct Outcome {
     pub skipped: usize,
     pub failed: Vec<(PathBuf, String)>,
     pub cancelled: bool,
+    /// Trash only: items on a volume without a Trash (network shares,
+    /// often). Finder offers to delete them immediately; so does forkz.
+    pub no_trash: Vec<PathBuf>,
 }
 
 /// Cancels (or pauses) a running job from another thread.
@@ -609,6 +612,9 @@ impl Runner<'_> {
                     if let Some(location) = location {
                         self.outcome.placed.push((source.clone(), location));
                     }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+                    self.outcome.no_trash.push(source.clone());
                 }
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied && TRASH_WITH_PERMISSION.get().is_some() => {
                     need_permission.push(source.clone());
@@ -1516,6 +1522,10 @@ pub fn trash_plainly(path: &Path) -> io::Result<Option<PathBuf>> {
         // NSFileWriteNoPermissionError, NSFileReadNoPermissionError.
         Err(e) if matches!(e.code(), 513 | 257) => {
             Err(io::Error::new(io::ErrorKind::PermissionDenied, e.localizedDescription().to_string()))
+        }
+        // NSFeatureUnsupportedError: the volume has no Trash.
+        Err(e) if e.code() == 3328 => {
+            Err(io::Error::new(io::ErrorKind::Unsupported, e.localizedDescription().to_string()))
         }
         Err(e) => Err(io::Error::other(e.localizedDescription().to_string())),
     }

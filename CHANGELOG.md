@@ -7,6 +7,10 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+### Fixed
+
+- Moving items to the Trash on a volume that has none (many network shares) failed. forkz now asks, as Finder does, whether to delete them immediately.
+
 ## [0.33.1] - 2026-12-12
 
 ### Fixed
