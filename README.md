@@ -61,7 +61,7 @@ Archives (zip, tar, 7z, rar, iso, and more) open like folders: copy items out to
 
 ![Rename Multiple Items replacing a prefix and lowercasing extensions, with a live preview](docs/images/rename.png)
 
-Select several items and press Return (or Option-Command-R). Rules (replace, regular expressions, insert, remove, case, numbers, and dates, including when a photo or video was taken) stack, the preview shows every new name and any problems before anything changes, and presets keep rule sets for next time. Saved presets also appear in the sidebar: drop files on one, or click it, to rename the selection with it.
+Select several items and press Return (or Option-Command-R). Rules (replace, regular expressions, insert, remove, case, numbers, dates including when a photo or video was taken, media names, scripts, and names from a list) stack, the preview shows every new name and any problems before anything changes, and presets keep rule sets for next time. Saved presets also appear in the sidebar: drop files on one, or click it, to rename the selection with it.
 
 #### Movies, TV, music, and photos
 
@@ -288,6 +288,7 @@ forkz rename --preset "TV Library" ~/Downloads/TV --watch      # rename download
 
 - **Places:** a path on the Mac, `SITE:PATH` for a saved site (by its name; a relative path starts in the site's remote folder), or an address such as `sftp://me@host/var/www`. An address uses the saved site for that server if there is one.
 - **copy** copies into the destination folder, making it if needed. Files already there are replaced, and folders are merged.
+- **rename** renames the files in a folder on the Mac with a preset saved in Rename Multiple Items. `--only 'PATTERNS'` picks names (`*.mkv;*.mp4`), `--dry-run` lists the new names without renaming, and `--watch` keeps running and renames files as they arrive (with `launchd` or a login item, a downloads folder sorts itself).
 - **sync** copies what is new or changed. `--delete` also deletes what only the destination has, `--hidden` includes hidden items such as `.htaccess`, `--exclude 'PATTERNS'` leaves out names (separated by `;`; the default is `.DS_Store`), and `--dry-run` lists the changes without making them.
 - **Passwords:** from the Keychain for saved sites. Otherwise forkz asks in the terminal, or reads the password from standard input with `--password-stdin`. A server key forkz has not trusted yet is asked about in the terminal; with no terminal, the connection stops.
 - The exit status is 0 when everything worked, 1 when something failed, and 2 for a mistake in the command. `forkz --help` lists everything.
@@ -394,7 +395,7 @@ scripts/make_icon.sh     # macos/AppIcon.svg to AppIcon.icns (needs librsvg)
 
 Building needs Xcode (or its command line tools with the macOS SDK): the Shortcuts actions in `macos/Intents` are Swift, compiled into the app by `build.rs`, and `scripts/bundle.sh` adds the metadata Shortcuts reads. `FORKZ_NO_INTENTS=1 cargo build` leaves them out.
 
-Signing in to Box needs a Box app (a Box Platform app with OAuth 2.0, redirect URI `http://127.0.0.1:53791`): set `FORKZ_BOX_CLIENT_ID` and `FORKZ_BOX_CLIENT_SECRET` when building (releases get forkz's from the repository's secrets) or when running forkz. The same goes for Dropbox (`FORKZ_DROPBOX_APP_KEY`), Google Drive (`FORKZ_GOOGLE_CLIENT_ID` and `FORKZ_GOOGLE_CLIENT_SECRET`), and OneDrive (`FORKZ_ONEDRIVE_CLIENT_ID`: a Microsoft Entra app for personal and work accounts, with the public client redirect URIs `http://localhost` and `http://127.0.0.1`).
+Signing in to Box needs a Box app (a Box Platform app with OAuth 2.0, redirect URI `http://127.0.0.1:53791`): set `FORKZ_BOX_CLIENT_ID` and `FORKZ_BOX_CLIENT_SECRET` when building (releases get forkz's from the repository's secrets) or when running forkz. The same goes for Dropbox (`FORKZ_DROPBOX_APP_KEY`), Google Drive (`FORKZ_GOOGLE_CLIENT_ID` and `FORKZ_GOOGLE_CLIENT_SECRET`), and OneDrive (`FORKZ_ONEDRIVE_CLIENT_ID`: a Microsoft Entra app for personal and work accounts, with the public client redirect URIs `http://localhost` and `http://127.0.0.1`). Movie and TV lookups on TheMovieDB need `FORKZ_TMDB_API_KEY` (an API key or read access token), and subtitle downloads `FORKZ_OPENSUBTITLES_API_KEY`; TVmaze needs no key.
 
 ## Releasing
 

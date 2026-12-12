@@ -38,7 +38,7 @@
 
   <main id="main" class="prose">
     <h1>Privacy policy</h1>
-    <p class="updated">Last updated November 28, 2026</p>
+    <p class="updated">Last updated December 12, 2026</p>
 
     <p>forkz is a file manager for macOS. It runs on your Mac and works with your files there and on the servers and cloud services you connect it to. This policy explains what forkz does with your data. In short: your data stays on your Mac and with the services you connect to. forkz has no servers, no accounts, no analytics, and no advertising, and the developer of forkz never receives your files or your sign-ins.</p>
 
@@ -48,6 +48,7 @@
       <li><strong>Passwords and sign-ins:</strong> passwords, keys, and the sign-ins for cloud services (such as Google Drive, Dropbox, OneDrive, and Box) are kept in your Mac&#8217;s login Keychain, and only for sites you choose to save.</li>
       <li><strong>Your files:</strong> forkz reads and changes files only when you ask it to, such as to show a folder, copy, or rename. Folder listings from servers may be kept in memory while forkz runs, so folders open quickly; they are not written to disk.</li>
       <li><strong>Temporary copies:</strong> a server file you preview, or open in another app, is downloaded to a temporary folder on your Mac. forkz empties that folder each time it starts.</li>
+      <li><strong>Backups and history:</strong> before forkz changes a shell startup file (Commands &gt; Environment Variables), it keeps a copy in <code>~/Library/Application Support/forkz/env-backups</code>, and it keeps a list of recent renames there so they can be put back.</li>
       <li><strong>AWS sign-ins:</strong> if you sign in to AWS IAM Identity Center through forkz, the sign-in is kept where the AWS command line tools keep theirs (<code>~/.aws/sso/cache</code>), so each can use the other&#8217;s.</li>
     </ul>
 
@@ -55,6 +56,10 @@
     <ul>
       <li><strong>To the servers and services you connect to:</strong> when you connect to a server or cloud service, forkz sends your sign-in to it and exchanges files with it, as you ask. This goes straight from your Mac to that service. Each service handles your data under its own privacy policy.</li>
       <li><strong>Update checks:</strong> forkz checks GitHub for new versions (you can turn this off in Settings). GitHub sees your Mac&#8217;s IP address and the version of forkz, as with any download.</li>
+      <li><strong>Movie and TV names:</strong> when you rename files with TV or movie names looked up online, forkz sends the titles, years, and episode numbers it reads from the file names (not the files) to <a href="https://www.tvmaze.com">TVmaze</a> or <a href="https://www.themoviedb.org">TheMovieDB</a>, and downloads posters from them if you ask. Only when you choose one of them as the source.</li>
+      <li><strong>Subtitles:</strong> when you use Download Subtitles, forkz sends <a href="https://www.opensubtitles.com">OpenSubtitles</a> each video&#8217;s hash (a number worked out from the file, which identifies the release but not its contents), the title and episode from its name, and the language you chose. If you sign in to an OpenSubtitles account, your user name and password go to OpenSubtitles too (the password is kept in your Keychain only if you choose).</li>
+      <li><strong>Places in photos:</strong> when a rename pattern uses a photo&#8217;s town or country, forkz sends the photo&#8217;s GPS position (not the photo) to Apple&#8217;s geocoding service, as Photos and Maps do.</li>
+      <li><strong>AI tools:</strong> if you add forkz to an AI app on your Mac (Settings &gt; AI), that app can ask forkz for folder listings and file contents, within the limits you set there. What the AI app does with them is up to that app and its provider.</li>
     </ul>
     <p>forkz sends nothing else. There is no tracking, no crash reporting, and no data collection of any kind.</p>
 

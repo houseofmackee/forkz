@@ -15,7 +15,11 @@ A native dual-pane file manager and file transfer client for macOS on Apple sili
 | `vfs` | The `Vfs` trait; `LocalFs`; `vfs::archive` (archives as read-only folders, through libarchive); `vfs::sftp` (connecting, auth, browsing, streaming); `vfs::ftp` (FTP and FTPS); `vfs::webdav`; `vfs::s3` (Signature Version 4); `vfs::http` (what WebDAV and S3 share); `vfs::known_hosts` (host keys and trusted certificates); `vfs::ssh_config`; `vfs::mount` (SMB, AFP, and NFS shares mounted with NetFS); `vfs::fxp` (direct copies between FTP servers); `vfs::results` (search results shown as a folder) | Foundation only (`vfs::mount`: NetFS) |
 | `sites` | Saved sites (`sites.toml`), Keychain passwords, `sites::filezilla` import | Security framework |
 | `pane` | One pane's state: location, entries, hidden items, history | No |
-| `rename` | Multi-rename rules, the preview with its problems, and renaming with swaps | No |
+| `rename`, `rename_cli` | Multi-rename rules, the preview with its problems, renaming with swaps and into folders, the rename history; `forkz rename` | No |
+| `media` | Movies, TV, music, and photos for renaming: release names (`parse`), patterns (`format`), what files say (`local`: MP4/MKV, song tags, EXIF), places (`place`), lookups (`online`: TVmaze, TheMovieDB), gathering it all (`gather`), posters and NFO files (`extras`), and subtitles (`subtitles`: OpenSubtitles) | Foundation only (ImageIO, CoreLocation) |
+| `env` | Environment variables: tracing the login shell, where each comes from, edits with backups, and cleanup | No |
+| `cli`, `mcp`, `schedule` | The command line; the MCP server for AI tools; scheduled synclets (launchd) | No |
+| `awake`, `alerts` | Keeping the Mac awake during jobs; notifications | Foundation only |
 | `settings` | `~/Library/Application Support/forkz/settings.toml` | No |
 | `theme` | Color themes: the built-in ones and the user's TOML files | No |
 | `updates` | Sparkle, loaded at runtime when the app bundle has it | Yes |
@@ -24,7 +28,8 @@ A native dual-pane file manager and file transfer client for macOS on Apple sili
 | `ui::sidebar` | Favorites, standard places, volumes, sites (with connection state), synclets, and tags | Yes |
 | `ui::activity` | A row per running job, with progress, Stop, and Pause; the transfer queue (reordering, Start Now, Pause All, Stop All) | Yes |
 | `ui::dialogs` | Conflict and error alerts (queued, one at a time), text prompts | Yes |
-| `ui::multi_rename` | The Rename Multiple Items window | Yes |
+| `ui::multi_rename`, `ui::rename_history`, `ui::subtitles` | The Rename Multiple Items window (with lookups in the background); Rename History; Download Subtitles | Yes |
+| `ui::env_window`, `ui::status_item` | The Environment Variables window; the menu bar icon | Yes |
 | `ui::preview`, `ui::oplog` | The preview pane, and the session's operation log it shows | Yes |
 | `ui::promises` | File promises for dragging server items to Finder | Yes |
 | `ui::palette` | The command palette | Yes |
@@ -106,7 +111,7 @@ The logic that can be tested without a window (`fs`, `fs::ops`, `fs::search`, `f
 - [x] Open in Terminal for iTerm, Warp, Ghostty, Kitty (and SSH sessions in them)
 - [x] Tags (column and editing)
 - [x] Box, through OAuth in the browser
-- [ ] Cloud drives (Google Drive, OneDrive, Dropbox) through OAuth
+- [x] Cloud drives (Google Drive, OneDrive, Dropbox) through OAuth
 - [x] Settings window
 - [x] Compare Files in an external tool (FileMerge, Kaleidoscope, Beyond Compare, BBEdit, VS Code)
 - [x] Folder sizes; server folder bookmarks
@@ -133,6 +138,11 @@ The logic that can be tested without a window (`fs`, `fs::ops`, `fs::search`, `f
 - [x] Site import from Cyberduck and WinSCP; site export and import between Macs
 - [ ] Scripting or plugins (AppleScript)
 - [x] Drop stack
+- [x] Command line (`forkz copy`, `sync`, `synclet`, and `rename`), scheduled synclets with a menu bar icon and notifications, and AI tools through MCP (`forkz mcp`)
+- [x] Environment Variables: where each variable comes from, editing, and cleanup
+- [x] Network volumes marked and ejectable; the Mac kept awake during jobs
+- [x] FileBot-style renaming: movies, TV, music, and photos, from names, files, and online databases (TVmaze, TheMovieDB), sorted into folders; posters and NFO files; subtitle downloads (OpenSubtitles); script and list rules; rename history
+- [ ] Songs identified by sound (AcoustID), and AniDB and TheTVDB as databases
 
 ## Release
 

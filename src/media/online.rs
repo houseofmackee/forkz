@@ -16,7 +16,7 @@ use super::format::{self, Fields};
 use super::parse::Release;
 use crate::vfs::http::{self, Agent};
 
-/// Where a Movie or Episode Name rule gets its fields.
+/// Where a Media Name rule gets its fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Database {

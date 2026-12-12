@@ -1,4 +1,4 @@
-//! Everything a Movie or Episode Name rule needs for each file, gathered
+//! Everything a Media Name rule needs for each file, gathered
 //! in the background: what the file says (local), where a photo was taken
 //! (place), checksums, and what a database has (online). Used by Rename
 //! Multiple Items and by `forkz rename`.

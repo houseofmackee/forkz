@@ -5,15 +5,15 @@ Work through this for every release, on an Apple silicon Mac.
 ## 1. Prepare
 
 - [ ] `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` are clean; `scripts/test_sftp.sh` passes.
-- [ ] CI is green on main (it also runs `cargo deny check`).
+- [ ] CI is green on main (it also runs `cargo deny check`), and `cargo deny check` passes locally too (new advisories can appear between pushes).
 - [ ] `CHANGELOG.md`: the Unreleased notes moved into a new `## [X.Y.Z] - YYYY-MM-DD` section.
 - [ ] Version bumped in `Cargo.toml`, and `CFBundleVersion` in `macos/Info.plist` raised by one (Sparkle compares this build number).
-- [ ] README is current.
+- [ ] README, PLAN.md, and the website (`site/forkz`: features, privacy policy, and terms) are current.
 
 ## 2. Release
 
 - [ ] Commit, then tag and push: `git tag vX.Y.Z && git push origin main vX.Y.Z`.
-- [ ] The Release workflow passes, and the release (published as the latest, regular release) has the DMG, zip, `SHA256SUMS.txt`, and `appcast.xml`.
+- [ ] The Release workflow passes with no warnings about missing app keys (Box, Dropbox, Google, OneDrive, TheMovieDB, OpenSubtitles), and the release (published as the latest, regular release) has the DMG, zip, `SHA256SUMS.txt`, and `appcast.xml`.
 - [ ] If the workflow fails with "The job was not acquired by Runner of type hosted" (no free macOS runner on GitHub), publish from this Mac instead: `scripts/release_local.sh` with the tag checked out. It signs, notarizes, checks, publishes, and updates the cask like the workflow does.
 - [ ] `Casks/forkz.rb` in houseofmackee/homebrew-tap has the new version and the DMG's checksum.
 - [ ] https://github.com/houseofmackee/forkz/releases/latest/download/appcast.xml offers the new version.
