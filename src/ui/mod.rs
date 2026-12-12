@@ -36,6 +36,7 @@ mod site_form;
 mod site_transfer;
 mod sounds;
 mod status_item;
+mod subtitles;
 mod sync_window;
 mod terminal;
 mod theme_editor;
@@ -991,6 +992,7 @@ fn main_menu(
         Command::NewFile,
         Command::Rename,
         Command::MultiRename,
+        Command::DownloadSubtitles,
         Command::Duplicate,
         Command::Compress,
     ] {
@@ -1349,6 +1351,7 @@ pub fn is_enabled_in(command: Command, index: usize, has_selection: bool) -> boo
         | Command::MoveToOther => has_selection,
         // These need files on the Mac.
         Command::CopyFiles | Command::QuickLook => has_selection && local,
+        Command::DownloadSubtitles => has_selection && local && !pane.fs().read_only(),
         Command::ViewFile => pane.target_entries().iter().any(|e| !e.is_folder_like()),
         Command::RevealInFinder => local,
         Command::AddToSidebar => local || site_of(&pane.fs()).is_some(),
@@ -1487,6 +1490,7 @@ pub fn run_command(command: Command, pane: Option<usize>) {
         Command::FlatView => search::flat_view(&pane),
         Command::FindDuplicates => duplicates_window::open(pane.location()),
         Command::EnvironmentVariables => env_window::open(),
+        Command::DownloadSubtitles => subtitles::download(pane.target_paths()),
         Command::SyncBrowsing => toggle_sync_browsing(),
         Command::ExpandPreview => toggle_preview_expanded(),
         Command::ToggleFilters => update_settings(|s| s.filters_on = !s.filters_on),
@@ -3267,6 +3271,7 @@ fn rename_entries(
             taken: if local && !e.is_folder_like() { crate::fs::taken::date_taken(&e.path) } else { None },
             name: e.name,
             modified: e.modified,
+            media: None,
         })
         .collect();
     let Some(planned) = multi_rename::show(items, existing, initial) else { return };

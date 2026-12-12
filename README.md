@@ -63,6 +63,14 @@ Archives (zip, tar, 7z, rar, iso, and more) open like folders: copy items out to
 
 Select several items and press Return (or Option-Command-R). Rules (replace, regular expressions, insert, remove, case, numbers, and dates, including when a photo or video was taken) stack, the preview shows every new name and any problems before anything changes, and presets keep rule sets for next time. Saved presets also appear in the sidebar: drop files on one, or click it, to rename the selection with it.
 
+#### Movies and TV episodes
+
+The Movie or Episode Name rule names videos the way FileBot does, from a pattern such as `{n} - {s00e00} - {t}` ("Breaking Bad - S01E02 - Cat's in the Bag"). Its fields come from the file name (title, year, season and episode, air date, resolution, source, codecs, HDR, and release group), and can be looked up: TV episodes on TVmaze (with the episode titles and air dates), and movies on TheMovieDB (the proper title and year). Point at the pattern for the list of fields; a field with no value leaves nothing behind, such as an empty "()". Subtitles go with their video: "Movie.en.srt" next to "Movie.mkv" takes the video's new name and keeps its language, whether or not it was selected. Files a database does not know keep their names, and the preview says why.
+
+File > Download Subtitles finds the best subtitle for each selected video on OpenSubtitles (by the file's hash, which matches the exact release, and by its name) and saves it next to the video as "Video.en.srt". The language is asked for, starting with the Mac's. OpenSubtitles limits downloads per day; when the limit is reached, forkz offers to sign in to a free OpenSubtitles account, which raises it (the password can be kept in the Keychain).
+
+Episode data comes from [TVmaze](https://www.tvmaze.com) (CC BY-SA). This product uses the TMDB API but is not endorsed or certified by [TMDB](https://www.themoviedb.org). Subtitles come from [OpenSubtitles](https://www.opensubtitles.com).
+
 ### Search
 
 ![Search results for images across subfolders, with a Folder column](docs/images/search.png)

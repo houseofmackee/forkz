@@ -7,6 +7,11 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+### Added
+
+- Rename Multiple Items names movies and TV episodes, as FileBot does: the Movie or Episode Name rule fills a pattern such as "{n} - {s00e00} - {t}" from the file name, or from TVmaze (episode titles and air dates) or TheMovieDB (movie titles and years). Subtitles next to a video take its new name and keep their language.
+- File > Download Subtitles: the best subtitle from OpenSubtitles for each selected video, in the language you choose, saved next to it. Signing in to an OpenSubtitles account is offered when the daily limit is reached.
+
 ### Fixed
 
 - Moving items to the Trash on a volume that has none (many network shares) failed. forkz now asks, as Finder does, whether to delete them immediately.

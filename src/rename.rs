@@ -105,6 +105,20 @@ pub enum Rule {
         #[serde(default)]
         at: Place,
     },
+    /// Movies and TV episodes, as FileBot names them: a pattern such as
+    /// "{n} - {s00e00} - {t}" filled in from the file name, or from what
+    /// a database has (looked up beforehand, in the item). Subtitles
+    /// next to a video follow it.
+    Media {
+        #[serde(default = "media_format")]
+        format: String,
+        #[serde(default)]
+        database: crate::media::online::Database,
+    },
+}
+
+fn media_format() -> String {
+    "{n} ({y}) - {s00e00}".into()
 }
 
 /// Which date a Date rule adds.
@@ -154,6 +168,9 @@ pub struct Item {
     /// When a photo or video was taken (on the Mac), if known.
     pub taken: Option<SystemTime>,
     pub folder: bool,
+    /// What a database has for it (Media rules), once looked up: its
+    /// fields, or why it was not found.
+    pub media: Option<std::sync::Arc<Result<crate::media::format::Fields, String>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -327,6 +344,11 @@ fn prepare(steps: &[Step]) -> Result<Vec<(Ready<'_>, Scope)>, String> {
                     let with: &str = with;
                     Ready::Pattern(regex, with)
                 }
+                Rule::Media { format, .. } => {
+                    // A pattern that cannot work is a bad rule.
+                    crate::media::format::render(format, &Default::default())?;
+                    Ready::Other(&step.rule)
+                }
                 other => Ready::Other(other),
             };
             Ok((ready, step.scope))
@@ -377,8 +399,86 @@ fn apply_one(ready: &Ready, text: &str, index: usize, item: &Item, literal: bool
                 let date = format_date(format, when.unwrap_or_else(SystemTime::now));
                 place(text, &with_separator(&date, separator, *at), *at)
             }
+            Rule::Media { format, database } => media_name(text, item, format, *database),
         },
     }
+}
+
+/// A Media rule's new name for `text` (unchanged for folders, and while a
+/// lookup is missing or found nothing).
+fn media_name(text: &str, item: &Item, format: &str, database: crate::media::online::Database) -> String {
+    use crate::media::{format as pattern, online::Database, parse};
+    // Videos and subtitles only.
+    let extension = split_name(&item.name, item.folder).1;
+    if item.folder || !(parse::is_video(&extension) || parse::is_subtitle(&extension)) {
+        return text.to_string();
+    }
+    let fields = match database {
+        Database::FileName => pattern::from_release(&parse::parse(text)),
+        _ => match item.media.as_deref() {
+            Some(Ok(fields)) => fields.clone(),
+            _ => return text.to_string(),
+        },
+    };
+    let Ok(mut name) = pattern::render(format, &fields) else { return text.to_string() };
+    if name.is_empty() {
+        return text.to_string();
+    }
+    // A subtitle on its own keeps its language ("Movie (2019).en").
+    let (_, language, kind) = parse::split_language(text);
+    for part in [language, kind].into_iter().flatten() {
+        name.push('.');
+        name.push_str(part);
+    }
+    name
+}
+
+/// Media rules: subtitles go with their video. A subtitle in the batch
+/// whose name is a video's ("Movie.en.srt" with "Movie.mkv") takes the
+/// video's new name and keeps its language; subtitles in the folder that
+/// were not chosen are added. Returns how many were added.
+fn follow_videos(items: &[Item], planned: &mut Vec<Planned>, existing: &[String]) -> usize {
+    use crate::media::parse;
+    let stem_of = |name: &str| split_name(name, false);
+    let mut videos: HashMap<String, String> = HashMap::new();
+    for (item, p) in items.iter().zip(planned.iter()) {
+        let (old_stem, extension) = stem_of(&item.name);
+        if !item.folder && parse::is_video(&extension) && p.changes() {
+            videos.insert(old_stem.to_lowercase(), stem_of(&p.new).0);
+        }
+    }
+    if videos.is_empty() {
+        return 0;
+    }
+    // "Movie.en.forced" follows "Movie": the part after the video's name stays.
+    let follow = |name: &str| -> Option<String> {
+        let (stem, extension) = stem_of(name);
+        if !parse::is_subtitle(&extension) {
+            return None;
+        }
+        let (base, _, _) = parse::split_language(&stem);
+        let new = videos.get(&base.to_lowercase())?;
+        Some(format!("{new}{}.{extension}", &stem[base.len()..]))
+    };
+    for (item, p) in items.iter().zip(planned.iter_mut()) {
+        if !item.folder
+            && let Some(new) = follow(&item.name)
+        {
+            p.new = new;
+        }
+    }
+    let chosen: HashSet<String> = items.iter().map(|i| i.name.to_lowercase()).collect();
+    let mut added = 0;
+    for name in existing {
+        if chosen.contains(&name.to_lowercase()) {
+            continue;
+        }
+        if let Some(new) = follow(name) {
+            planned.push(Planned { old: name.clone(), new, problem: None });
+            added += 1;
+        }
+    }
+    added
 }
 
 /// The new names for `items` (in order; counters count in this order).
@@ -394,6 +494,8 @@ pub fn plan(items: &[Item], steps: &[Step], existing: &[String]) -> Result<Vec<P
             let (mut stem, mut extension) = split_name(&item.name, item.folder);
             for ((rule, scope), step) in ready.iter().zip(steps) {
                 let literal = matches!(step.rule, Rule::Replace { matching, .. } if matching != Match::Regex);
+                // A media name replaces the name; the extension stays.
+                let scope = if matches!(step.rule, Rule::Media { .. }) { &Scope::Name } else { scope };
                 match scope {
                     Scope::Name => stem = apply_one(rule, &stem, index, item, literal),
                     Scope::Extension if !item.folder => extension = apply_one(rule, &extension, index, item, literal),
@@ -408,6 +510,10 @@ pub fn plan(items: &[Item], steps: &[Step], existing: &[String]) -> Result<Vec<P
             Planned { old: item.name.clone(), new: join_name(&stem, &extension), problem: None }
         })
         .collect();
+    if steps.iter().any(|s| matches!(s.rule, Rule::Media { .. })) {
+        let added = follow_videos(items, &mut planned, existing);
+        empty_stems.extend(std::iter::repeat_n(false, added));
+    }
 
     // macOS volumes usually ignore case: "A.txt" and "a.txt" clash.
     let key = |name: &str| name.to_lowercase();
@@ -492,7 +598,14 @@ mod tests {
     fn items(names: &[&str]) -> Vec<Item> {
         names
             .iter()
-            .map(|n| Item { name: n.to_string(), modified: None, created: None, taken: None, folder: !n.contains('.') })
+            .map(|n| Item {
+                name: n.to_string(),
+                modified: None,
+                created: None,
+                taken: None,
+                folder: !n.contains('.'),
+                media: None,
+            })
             .collect()
     }
 
@@ -572,8 +685,14 @@ mod tests {
         assert!(formatted.starts_with("2026-11-0"), "{formatted}");
         assert!(formatted.ends_with("(26)"), "{formatted}");
         let created = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_420_113_600); // 2015
-        let item =
-            Item { name: "scan.pdf".into(), modified: Some(time), created: Some(created), taken: None, folder: false };
+        let item = Item {
+            name: "scan.pdf".into(),
+            modified: Some(time),
+            created: Some(created),
+            taken: None,
+            folder: false,
+            media: None,
+        };
         let date = |source| step(Rule::Date { format: "YYYY".into(), source, separator: "_".into(), at: Place::Start });
         assert_eq!(
             plan(std::slice::from_ref(&item), &[date(DateSource::Modified)], &[]).unwrap()[0].new,
@@ -667,5 +786,58 @@ mod tests {
         let text = toml::to_string(&Holder { preset: vec![preset.clone()] }).unwrap();
         let back: Holder = toml::from_str(&text).unwrap();
         assert_eq!(back.preset[0], preset);
+    }
+
+    #[test]
+    fn names_movies_and_episodes_with_their_subtitles() {
+        let steps = vec![Step {
+            rule: Rule::Media { format: "{n} - {s00e00}".into(), database: crate::media::online::Database::FileName },
+            scope: Scope::Whole,
+        }];
+        let chosen = items(&["the.show.s01e02.720p.mkv", "the.show.s01e02.720p.en.srt", "notes.txt", "Folder"]);
+        let existing: Vec<String> = [
+            "the.show.s01e02.720p.mkv",
+            "the.show.s01e02.720p.en.srt",
+            "the.show.s01e02.720p.de.forced.srt",
+            "other.srt",
+            "notes.txt",
+            "Folder",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let planned = plan(&chosen, &steps, &existing).unwrap();
+        let new: Vec<(&str, &str)> = planned.iter().map(|p| (p.old.as_str(), p.new.as_str())).collect();
+        assert_eq!(
+            new,
+            [
+                ("the.show.s01e02.720p.mkv", "The Show - S01E02.mkv"),
+                ("the.show.s01e02.720p.en.srt", "The Show - S01E02.en.srt"),
+                ("notes.txt", "notes.txt"),
+                ("Folder", "Folder"),
+                ("the.show.s01e02.720p.de.forced.srt", "The Show - S01E02.de.forced.srt"),
+            ]
+        );
+        assert!(planned.iter().all(|p| p.problem.is_none()));
+
+        // Looked up: the item's fields; nothing found leaves the name.
+        let mut fields = crate::media::format::Fields::new();
+        fields.insert("n".into(), "Real Name".into());
+        fields.insert("y".into(), "1999".into());
+        let mut found = items(&["real.name.mkv", "unknown.mkv"]);
+        found[0].media = Some(std::sync::Arc::new(Ok(fields)));
+        found[1].media = Some(std::sync::Arc::new(Err("not found".into())));
+        let steps = vec![Step {
+            rule: Rule::Media { format: "{n} ({y})".into(), database: crate::media::online::Database::Tmdb },
+            scope: Scope::Name,
+        }];
+        let planned = plan(&found, &steps, &[]).unwrap();
+        assert_eq!((planned[0].new.as_str(), planned[1].new.as_str()), ("Real Name (1999).mkv", "unknown.mkv"));
+
+        let bad = vec![Step {
+            rule: Rule::Media { format: "{nope}".into(), database: Default::default() },
+            scope: Scope::Name,
+        }];
+        assert!(plan(&found, &bad, &[]).is_err());
     }
 }

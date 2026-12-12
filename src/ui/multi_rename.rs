@@ -1,5 +1,6 @@
 //! The Multi-Rename window: rules (replace, insert, remove, change case,
-//! add a number, add a date), each on the name, the extension, or both;
+//! add a number, add a date, and movie or episode names, looked up online
+//! in the background), each on the name, the extension, or both;
 //! a live preview that marks problems; and saved presets.
 
 use std::cell::{OnceCell, RefCell};
@@ -19,9 +20,42 @@ use objc2_foundation::{
 
 use super::dialogs;
 use super::util::{mtm, ns};
+use crate::media::{self, online::Database};
 use crate::rename::{self, Case, DateSource, Item, Match, Place, Planned, Preset, Rule, Scope, Step};
 
-const KINDS: [&str; 6] = ["Replace Text", "Insert Text", "Remove Characters", "Change Case", "Add Number", "Add Date"];
+const KINDS: [&str; 7] = [
+    "Replace Text",
+    "Insert Text",
+    "Remove Characters",
+    "Change Case",
+    "Add Number",
+    "Add Date",
+    "Movie or Episode Name",
+];
+
+/// Where a Movie or Episode Name rule gets its names.
+const DATABASES: [(&str, Database, &str); 3] = [
+    ("From the File Name", Database::FileName, "{n} ({y}) - {s00e00}"),
+    ("TV Episodes (TVmaze)", Database::TvMaze, "{n} - {s00e00} - {t}"),
+    ("Movies (TheMovieDB)", Database::Tmdb, "{n} ({y})"),
+];
+
+/// Videos and subtitles: what a Movie or Episode Name rule renames.
+fn is_media(name: &str) -> bool {
+    let extension =
+        std::path::Path::new(name).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+    media::parse::is_video(&extension) || media::parse::is_subtitle(&extension)
+}
+
+fn is_default_pattern(text: &str) -> bool {
+    text.trim().is_empty() || DATABASES.iter().any(|d| d.2 == text)
+}
+
+/// The pattern field's help.
+fn pattern_help() -> String {
+    let fields: Vec<String> = media::format::FIELDS.iter().map(|(f, what)| format!("{{{f}}} {what}")).collect();
+    format!("A field with no value leaves nothing behind.\n{}", fields.join("\n"))
+}
 const SCOPES: [(&str, Scope); 3] =
     [("Name", Scope::Name), ("Extension", Scope::Extension), ("Whole Name", Scope::Whole)];
 const SEPARATORS: [(&str, &str); 5] =
@@ -34,6 +68,7 @@ fn options(kind: usize) -> &'static [&'static str] {
         1 => &["At Start", "At End", "At Position", "Instead of Name"],
         2 => &["From Start", "From End"],
         3 => &["lowercase", "UPPERCASE", "Title Case", "Sentence case"],
+        6 => &["From the File Name", "TV Episodes (TVmaze)", "Movies (TheMovieDB)"],
         _ => &["At Start", "At End", "Instead of Name"],
     }
 }
@@ -47,6 +82,7 @@ fn fields(kind: usize, option: usize) -> (Option<&'static str>, Option<&'static 
         2 => (Some("Skip (0)"), Some("Count"), false),
         3 => (None, None, false),
         4 => (Some("Start (1)"), Some("Digits (1)"), true),
+        6 => (Some("Pattern"), None, false),
         _ => (Some("YYYY-MM-DD"), None, true),
     }
 }
@@ -122,6 +158,11 @@ impl Row {
                 separator: separator.into(),
                 at: short_place,
             },
+            6 => {
+                let (_, database, default) = DATABASES[option.min(2)];
+                let format = Self::text(&self.a);
+                Rule::Media { format: if format.trim().is_empty() { default.into() } else { format }, database }
+            }
             _ => {
                 let format = Self::text(&self.a);
                 Rule::Date {
@@ -158,6 +199,17 @@ impl Row {
         }
         self.separator.setHidden(!separator);
         self.source.setHidden(self.kind() != 5);
+        // A movie or episode name is the name; the extension stays.
+        let media = self.kind() == 6;
+        self.scope.setHidden(media);
+        if media {
+            if is_default_pattern(&Self::text(&self.a)) {
+                self.a.setStringValue(&ns(DATABASES[self.option().min(2)].2));
+            }
+            self.a.setToolTip(Some(&ns(&pattern_help())));
+        } else {
+            self.a.setToolTip(None);
+        }
     }
 
     fn load(&self, step: &Step) {
@@ -196,6 +248,10 @@ impl Row {
                 self.select_separator(separator);
                 (4, PLACES_SHORT.iter().position(|p| p == at).unwrap_or(1))
             }
+            Rule::Media { format, database } => {
+                set(&self.a, format);
+                (6, DATABASES.iter().position(|d| d.1 == *database).unwrap_or(0))
+            }
             Rule::Date { format, source, separator, at } => {
                 set(&self.a, format);
                 self.source.selectItemAtIndex(DATE_SOURCES.iter().position(|d| d.1 == *source).unwrap_or(0) as isize);
@@ -218,6 +274,8 @@ impl Row {
 
 struct Ui {
     window: Retained<NSWindow>,
+    /// The database's credit, under the rules when one is used.
+    credit: Retained<NSTextField>,
     rules: Retained<NSStackView>,
     table: Retained<NSTableView>,
     status: Retained<NSTextField>,
@@ -228,6 +286,12 @@ struct Ui {
 
 #[derive(Default)]
 struct State {
+    /// What each database had for each item (by name).
+    lookups: std::collections::HashMap<(Database, String), std::sync::Arc<Result<media::format::Fields, String>>>,
+    /// A lookup running: its database, and how many of how many are done.
+    looking_up: Option<(Database, usize, usize)>,
+    /// Stops a running lookup (the window closed).
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     items: Vec<Item>,
     existing: Vec<String>,
     rows: Vec<Row>,
@@ -244,6 +308,8 @@ pub struct Ivars {
 thread_local! {
     /// The rules used last time, shown again next time.
     static LAST: RefCell<Vec<Step>> = const { RefCell::new(Vec::new()) };
+    /// The open window (it is modal: one at a time), for lookups to report to.
+    static CURRENT: RefCell<Option<Retained<RenameWindow>>> = const { RefCell::new(None) };
 }
 
 define_class!(
@@ -481,9 +547,31 @@ impl RenameWindow {
     /// Plans again from the rules, and shows the result.
     fn refresh(&self) {
         let steps = self.steps();
+        let database = steps.iter().find_map(|s| match s.rule {
+            Rule::Media { database, .. } if database != Database::FileName => Some(database),
+            _ => None,
+        });
+        if let Some(database) = database {
+            self.look_up(database);
+        }
+        self.show_credit(steps.iter().find_map(|s| match s.rule {
+            Rule::Media { database, .. } => database.credit(),
+            _ => None,
+        }));
         {
             let mut state = self.ivars().state.borrow_mut();
-            match rename::plan(&state.items, &steps, &state.existing) {
+            let items: Vec<Item> = state
+                .items
+                .iter()
+                .map(|item| {
+                    let mut item = item.clone();
+                    if let Some(database) = database {
+                        item.media = state.lookups.get(&(database, item.name.clone())).cloned();
+                    }
+                    item
+                })
+                .collect();
+            match rename::plan(&items, &steps, &state.existing) {
                 Ok(planned) => {
                     state.planned = planned;
                     state.error = None;
@@ -503,8 +591,17 @@ impl RenameWindow {
         let state = self.ivars().state.borrow();
         let problems: Vec<&Planned> = state.planned.iter().filter(|p| p.problem.is_some()).collect();
         let changing = state.planned.iter().filter(|p| p.changes()).count();
+        let not_found = database.map_or(0, |d| {
+            state
+                .items
+                .iter()
+                .filter(|i| matches!(state.lookups.get(&(d, i.name.clone())).map(|r| r.is_err()), Some(true)))
+                .count()
+        });
         let (text, bad) = if let Some(error) = &state.error {
             (error.clone(), true)
+        } else if let Some((database, done, total)) = state.looking_up {
+            (format!("Looking up names on {}: {done} of {total}\u{2026}", database.label()), true)
         } else if let Some(first) = problems.first() {
             let count =
                 if problems.len() == 1 { "1 problem".to_string() } else { format!("{} problems", problems.len()) };
@@ -512,12 +609,101 @@ impl RenameWindow {
             (format!("{count}: {what} (\u{201c}{}\u{201d})", first.new), true)
         } else {
             let total = state.planned.len();
-            (format!("{changing} of {total} {} will change.", if total == 1 { "name" } else { "names" }), false)
+            let mut text = format!("{changing} of {total} {} will change.", if total == 1 { "name" } else { "names" });
+            if let (Some(database), 1..) = (database, not_found) {
+                // One reason for all (no key, no network): said once.
+                let reasons: std::collections::HashSet<&str> = state
+                    .items
+                    .iter()
+                    .filter_map(|i| match state.lookups.get(&(database, i.name.clone())).map(|r| r.as_ref().as_ref()) {
+                        Some(Err(why)) => Some(why.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                match (reasons.len(), reasons.iter().next()) {
+                    (1, Some(why)) if not_found > 1 => text.push_str(&format!(" {not_found} not found: {why}")),
+                    _ => text.push_str(&format!(
+                        " {not_found} not found on {} (point at a name to see why).",
+                        database.label()
+                    )),
+                }
+            }
+            (text, false)
         };
         ui.status.setStringValue(&ns(&text));
         let color = if bad { NSColor::systemRedColor() } else { NSColor::secondaryLabelColor() };
+        let busy = state.looking_up.is_some() && state.error.is_none();
+        let color = if busy { NSColor::secondaryLabelColor() } else { color };
         ui.status.setTextColor(Some(&color));
         ui.rename.setEnabled(!bad && changing > 0);
+    }
+
+    fn show_credit(&self, credit: Option<&str>) {
+        let label = &self.ui().credit;
+        label.setHidden(credit.is_none());
+        label.setStringValue(&ns(credit.unwrap_or_default()));
+    }
+
+    /// Looks up the files not looked up yet in `database`, in the
+    /// background; the preview follows as the answers come.
+    fn look_up(&self, database: Database) {
+        let (names, releases, stop) = {
+            let state = self.ivars().state.borrow();
+            if state.looking_up.is_some() {
+                return;
+            }
+            let names: Vec<String> = state
+                .items
+                .iter()
+                .filter(|i| !i.folder && is_media(&i.name) && !state.lookups.contains_key(&(database, i.name.clone())))
+                .map(|i| i.name.clone())
+                .collect();
+            let releases: Vec<media::parse::Release> = names
+                .iter()
+                .map(|name| {
+                    let stem = std::path::Path::new(name).file_stem().map(|s| s.to_string_lossy().into_owned());
+                    media::parse::parse(&stem.unwrap_or_default())
+                })
+                .collect();
+            (names, releases, state.stop.clone())
+        };
+        if names.is_empty() {
+            return;
+        }
+        let total = names.len();
+        self.ivars().state.borrow_mut().looking_up = Some((database, 0, total));
+        std::thread::spawn(move || {
+            let mut progress = |done: usize| {
+                dispatch2::DispatchQueue::main().exec_async(move || {
+                    if let Some(this) = CURRENT.with(|c| c.borrow().clone()) {
+                        this.ivars().state.borrow_mut().looking_up = Some((database, done, total));
+                        this.refresh_status_only();
+                    }
+                });
+            };
+            let results = media::online::look_up(database, &releases, &stop, &mut progress);
+            dispatch2::DispatchQueue::main().exec_async(move || {
+                let Some(this) = CURRENT.with(|c| c.borrow().clone()) else { return };
+                {
+                    let mut state = this.ivars().state.borrow_mut();
+                    for (name, result) in names.into_iter().zip(results) {
+                        state.lookups.insert((database, name), std::sync::Arc::new(result));
+                    }
+                    state.looking_up = None;
+                }
+                this.refresh();
+            });
+        });
+    }
+
+    /// The status line while a lookup runs (the preview waits for it).
+    fn refresh_status_only(&self) {
+        let state = self.ivars().state.borrow();
+        if let Some((database, done, total)) = state.looking_up {
+            self.ui()
+                .status
+                .setStringValue(&ns(&format!("Looking up names on {}: {done} of {total}\u{2026}", database.label())));
+        }
     }
 
     fn cell(&self, column: Option<&NSTableColumn>, row: NSInteger) -> Option<Retained<NSView>> {
@@ -532,6 +718,14 @@ impl RenameWindow {
                 field.setToolTip(Some(&ns(problem.describe())));
             } else if !planned.changes() {
                 field.setTextColor(Some(&NSColor::secondaryLabelColor()));
+                // Why a lookup left it as it is.
+                let why = state.lookups.iter().find_map(|((_, name), result)| match result.as_ref() {
+                    Err(why) if *name == planned.old => Some(why.clone()),
+                    _ => None,
+                });
+                if let Some(why) = why {
+                    field.setToolTip(Some(&ns(&why)));
+                }
             }
         }
         Some(Retained::into_super(Retained::into_super(field)))
@@ -629,6 +823,10 @@ impl RenameWindow {
 
         let rules = stack(&[], true, mtm);
         rules.setSpacing(6.0);
+        let credit = NSTextField::labelWithString(&ns(""), mtm);
+        credit.setFont(Some(&objc2_app_kit::NSFont::systemFontOfSize(objc2_app_kit::NSFont::smallSystemFontSize())));
+        credit.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        credit.setHidden(true);
 
         let table = NSTableView::initWithFrame(NSTableView::alloc(mtm), NSRect::ZERO);
         for (id, title) in [("old", "Name"), ("new", "New Name")] {
@@ -661,7 +859,7 @@ impl RenameWindow {
         rename.setKeyEquivalent(&ns("\r"));
         let bottom = stack(&[view(&*status), view(&*cancel), view(&*rename)], false, mtm);
 
-        let content = stack(&[view(&*top), view(&*rules), view(&*scroll), view(&*bottom)], true, mtm);
+        let content = stack(&[view(&*top), view(&*rules), view(&*credit), view(&*scroll), view(&*bottom)], true, mtm);
         content.setSpacing(12.0);
         content.setEdgeInsets(NSEdgeInsets { top: 16.0, left: 16.0, bottom: 16.0, right: 16.0 });
         for v in [view(&*scroll), view(&*bottom), view(&*rules)] {
@@ -670,7 +868,7 @@ impl RenameWindow {
         }
         window.setContentView(Some(&content));
 
-        let _ = self.ivars().ui.set(Ui { window, rules, table, status, rename, presets, delete_preset });
+        let _ = self.ivars().ui.set(Ui { window, credit, rules, table, status, rename, presets, delete_preset });
         self.fill_presets(None);
     }
 }
@@ -686,6 +884,7 @@ pub fn show(items: Vec<Item>, existing: Vec<String>, initial: Option<Vec<Step>>)
         .set_ivars(Ivars { ui: OnceCell::new(), state: RefCell::new(State { items, existing, ..State::default() }) });
     let this: Retained<RenameWindow> = unsafe { msg_send![super(this), init] };
     this.build(count);
+    CURRENT.with(|c| *c.borrow_mut() = Some(this.clone()));
     let last = initial.unwrap_or_else(|| LAST.with(|l| l.borrow().clone()));
     if last.is_empty() {
         this.add_row(None);
@@ -705,6 +904,8 @@ pub fn show(items: Vec<Item>, existing: Vec<String>, initial: Option<Vec<Step>>)
         window.makeFirstResponder(Some(&first.a));
     }
     app.runModalForWindow(&window);
+    CURRENT.with(|c| c.borrow_mut().take());
+    this.ivars().state.borrow().stop.store(true, std::sync::atomic::Ordering::Relaxed);
     let steps = this.steps();
     LAST.with(|l| *l.borrow_mut() = steps);
     window.setDelegate(None);

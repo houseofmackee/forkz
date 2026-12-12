@@ -7,6 +7,7 @@ pub mod env;
 pub mod fs;
 pub mod links;
 pub mod mcp;
+pub mod media;
 pub mod pane;
 pub mod rename;
 pub mod schedule;

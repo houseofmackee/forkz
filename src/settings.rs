@@ -24,6 +24,9 @@ pub struct Settings {
     pub remote_favorites: Vec<RemoteFavorite>,
     /// Saved multi-rename rules.
     pub rename_presets: Vec<crate::rename::Preset>,
+    /// Download Subtitles: the language last chosen, and the OpenSubtitles
+    /// account (its password is in the Keychain).
+    pub subtitles: SubtitleSettings,
     pub appearance: AppearanceSettings,
     /// Keyboard shortcuts changed from the defaults: command id to a
     /// shortcut ("cmd+shift+r"), or "" for none.
@@ -239,6 +242,15 @@ impl Default for PreviewSettings {
     fn default() -> Self {
         PreviewSettings { visible: false, tab: "info".into(), width: 280.0 }
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SubtitleSettings {
+    /// A language code ("en"); empty: the Mac's language.
+    pub language: String,
+    /// An OpenSubtitles user name; empty: not signed in.
+    pub user: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -521,6 +533,7 @@ impl Default for Settings {
             general: GeneralSettings::default(),
             remote_favorites: Vec::new(),
             rename_presets: Vec::new(),
+            subtitles: SubtitleSettings::default(),
             appearance: AppearanceSettings::default(),
             shortcuts: Default::default(),
             preview: PreviewSettings::default(),
