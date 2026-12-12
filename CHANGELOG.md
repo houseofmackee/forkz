@@ -7,6 +7,8 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-12
+
 ### Added
 
 - Tags… suggests tags as you type: the ones you used lately, the selection's, and Finder's.
@@ -658,7 +660,8 @@ the GitHub release and Sparkle's update window show.
 - Drag and drop between panes and with Finder; Copy and Paste of files.
 - Quick Look, hidden files toggle, live folder updates, and keyboard shortcuts for every command.
 
-[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/houseofmackee/forkz/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/houseofmackee/forkz/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/houseofmackee/forkz/compare/v0.33.1...v0.34.0
 [0.33.1]: https://github.com/houseofmackee/forkz/compare/v0.33.0...v0.33.1
