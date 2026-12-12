@@ -10,9 +10,12 @@ use std::path::Path;
 use std::sync::mpsc::Sender;
 
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSAlert, NSAlertStyle, NSApplication, NSControlStateValueOn, NSTextField};
-use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::{
+    NSAlert, NSAlertStyle, NSApplication, NSControlStateValueOn, NSControlTextEditingDelegate, NSTextField,
+    NSTextFieldDelegate, NSTokenField, NSTokenFieldDelegate,
+};
+use objc2_foundation::{NSArray, NSInteger, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString};
 
 use super::util::{format_date, mtm, ns};
 use crate::fs::ops::{Answer, Conflict, ErrorAnswer, Resolution};
@@ -231,6 +234,104 @@ fn prompt_text(message: &str, informative: &str, ok: &str, initial: &str, select
     Some(field.stringValue().to_string())
 }
 
+/// Suggests tag names while typing in a token field.
+pub struct TagIvars {
+    known: Vec<String>,
+}
+
+objc2::define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ForkzTagCompleter"]
+    #[ivars = TagIvars]
+    struct TagCompleter;
+
+    unsafe impl NSObjectProtocol for TagCompleter {}
+    unsafe impl NSControlTextEditingDelegate for TagCompleter {}
+    unsafe impl NSTextFieldDelegate for TagCompleter {}
+
+    unsafe impl NSTokenFieldDelegate for TagCompleter {
+        #[unsafe(method_id(tokenField:completionsForSubstring:indexOfToken:indexOfSelectedItem:))]
+        unsafe fn completions(
+            &self,
+            _field: &NSTokenField,
+            substring: &NSString,
+            _index: NSInteger,
+            _selected: *mut NSInteger,
+        ) -> Option<Retained<NSArray>> {
+            let typed = substring.to_string().to_lowercase();
+            let names: Vec<Retained<NSString>> =
+                matching_tags(&self.ivars().known, &typed).into_iter().map(|name| ns(&name)).collect();
+            let array = NSArray::from_retained_slice(&names);
+            // An array of strings is an array.
+            Some(unsafe { Retained::cast_unchecked(array) })
+        }
+    }
+);
+
+/// The known tags starting with what was typed, then those containing it.
+pub fn matching_tags(known: &[String], typed: &str) -> Vec<String> {
+    let typed = typed.to_lowercase();
+    let mut starting: Vec<String> = known.iter().filter(|k| k.to_lowercase().starts_with(&typed)).cloned().collect();
+    let containing = known.iter().filter(|k| {
+        let lower = k.to_lowercase();
+        !lower.starts_with(&typed) && lower.contains(&typed)
+    });
+    starting.extend(containing.cloned());
+    starting
+}
+
+/// Asks for tags, each a token, suggesting `known` names while typing.
+/// None if cancelled.
+pub fn prompt_tags(
+    message: &str,
+    informative: &str,
+    ok: &str,
+    initial: &[String],
+    known: Vec<String>,
+) -> Option<Vec<String>> {
+    let mtm = mtm();
+    let alert = alert(mtm, message, informative);
+    alert.addButtonWithTitle(&ns(ok));
+    alert.addButtonWithTitle(&ns("Cancel"));
+    let field = objc2_app_kit::NSTokenField::initWithFrame(
+        objc2_app_kit::NSTokenField::alloc(mtm),
+        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(340.0, 24.0)),
+    );
+    let completer = TagCompleter::alloc(mtm).set_ivars(TagIvars { known });
+    let completer: Retained<TagCompleter> = unsafe { objc2::msg_send![super(completer), init] };
+    unsafe { field.setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*completer))) };
+    field.setCompletionDelay(0.0);
+    let tokens: Vec<Retained<objc2_foundation::NSString>> = initial.iter().map(|t| ns(t)).collect();
+    let array = objc2_foundation::NSArray::from_retained_slice(&tokens);
+    unsafe { field.setObjectValue(Some(&array)) };
+    alert.setAccessoryView(Some(&field));
+    alert.layout();
+    let window = alert.window();
+    window.setInitialFirstResponder(Some(&field));
+    window.makeFirstResponder(Some(&field));
+    if run(&alert) != 0 {
+        return None;
+    }
+    let value = field.objectValue();
+    let names: Vec<String> = value
+        .as_ref()
+        .and_then(|v| v.downcast_ref::<objc2_foundation::NSArray>())
+        .map(|list| {
+            list.iter().filter_map(|t| t.downcast_ref::<objc2_foundation::NSString>().map(|s| s.to_string())).collect()
+        })
+        .unwrap_or_default();
+    // Text not yet made a token counts too ("a, b" typed fast).
+    let mut tags: Vec<String> = Vec::new();
+    for name in names.iter().flat_map(|n| n.split(',')).map(str::trim).filter(|n| !n.is_empty()) {
+        if !tags.iter().any(|t| t.eq_ignore_ascii_case(name)) {
+            tags.push(name.to_string());
+        }
+    }
+    drop(completer);
+    Some(tags)
+}
+
 /// Asks whether to trust a server's host key (never seen, or changed).
 pub fn ask_host_key(
     host: String,
@@ -385,4 +486,17 @@ pub fn choose_items(
     let chosen: Vec<std::path::PathBuf> =
         boxes.iter().filter(|(b, _)| b.state() != NSControlStateValueOff).map(|(_, p)| p.clone()).collect();
     (!chosen.is_empty()).then_some(chosen)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matching_tags;
+
+    #[test]
+    fn suggests_tags() {
+        let known: Vec<String> = ["Work", "Homework", "Red", "Archive"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(matching_tags(&known, "wo"), ["Work", "Homework"], "starting with it first");
+        assert_eq!(matching_tags(&known, "r"), ["Red", "Work", "Homework", "Archive"]);
+        assert!(matching_tags(&known, "zz").is_empty());
+    }
 }

@@ -39,6 +39,7 @@ mod sounds;
 mod status_item;
 mod subtitles;
 mod sync_window;
+mod tab_button;
 mod terminal;
 mod theme_editor;
 mod themed;
@@ -1102,7 +1103,18 @@ fn main_menu(
     }
     separator(&view);
     let group = NSMenu::initWithTitle(NSMenu::alloc(mtm), &ns("Group By"));
-    for c in [Command::GroupNone, Command::GroupKind, Command::GroupModified, Command::GroupSize, Command::GroupTag] {
+    for c in [
+        Command::GroupNone,
+        Command::GroupKind,
+        Command::GroupModified,
+        Command::GroupCreated,
+        Command::GroupOpened,
+        Command::GroupSize,
+        Command::GroupTag,
+        Command::GroupName,
+        Command::GroupExtension,
+        Command::GroupOwner,
+    ] {
         command(&group, c);
     }
     let group_item = NSMenuItem::new(mtm);
@@ -1508,7 +1520,16 @@ pub fn run_command(command: Command, pane: Option<usize>) {
                 view_changed(index);
             }
         }
-        Command::GroupNone | Command::GroupKind | Command::GroupModified | Command::GroupSize | Command::GroupTag => {
+        Command::GroupNone
+        | Command::GroupKind
+        | Command::GroupModified
+        | Command::GroupSize
+        | Command::GroupTag
+        | Command::GroupName
+        | Command::GroupExtension
+        | Command::GroupCreated
+        | Command::GroupOpened
+        | Command::GroupOwner => {
             if let Some(group) = command.grouping() {
                 pane.set_group_by(group);
                 view_changed(index);
@@ -2061,7 +2082,7 @@ pub fn note_recent_folder(fs: &FsRef, path: &Path) {
 }
 
 /// A recent folder's title: its name, and the site's for a server.
-fn recent_title(folder: &crate::settings::RecentFolder) -> String {
+pub(super) fn recent_title(folder: &crate::settings::RecentFolder) -> String {
     let name = if folder.path.parent().is_none() { "/".to_string() } else { title_of(&folder.path) };
     let site = folder.site.as_deref().and_then(|id| app()?.sites.borrow().get(id).map(|s| s.name.clone()));
     match site {
@@ -2268,7 +2289,7 @@ fn dock_menu(delegate: &AppDelegate) -> Retained<NSMenu> {
 const DOCK_FAVORITE_TAG: isize = 7000;
 
 /// Opens a recent folder in the active pane (connecting to its site).
-fn open_recent(index: usize) {
+pub(super) fn open_recent(index: usize) {
     let Some(folder) = current_settings().and_then(|s| s.recent_folders.get(index).cloned()) else { return };
     match folder.site {
         Some(site) => open_remote_favorite(&site, &folder.path),
@@ -2565,7 +2586,7 @@ fn reopen_closed_tab() {
 }
 
 /// Window > Move Tab to Other Pane.
-fn move_tab_to_other(pane: &PaneController, other: &PaneController) {
+pub(super) fn move_tab_to_other(pane: &PaneController, other: &PaneController) {
     let (fs, path) = (pane.fs(), pane.location());
     if pane.close_tab(pane.active_tab()) {
         // Not a closed tab to reopen.
@@ -4163,7 +4184,7 @@ fn activity_view() -> Option<Retained<Activity>> {
     app().map(|a| a.activity.clone())
 }
 
-fn pane(index: usize) -> Option<Retained<PaneController>> {
+pub(super) fn pane(index: usize) -> Option<Retained<PaneController>> {
     app().and_then(|a| a.panes.get(index).cloned())
 }
 
@@ -4623,23 +4644,42 @@ fn compress_remote(
 fn edit_tags(pane: &PaneController) {
     let paths = pane.target_paths();
     let Some(first) = paths.first() else { return };
-    let current = util::tags_of(first).join(", ");
+    let current = util::tags_of(first);
     let what = if paths.len() == 1 {
         format!("\u{201c}{}\u{201d}", title_of(first))
     } else {
         format!("{} items", paths.len())
     };
-    let Some(text) = dialogs::prompt_allow_empty(
+    // Suggested while typing: tags used lately, the selection's, Finder's
+    // favorites, and its colors.
+    let mut known: Vec<String> = Vec::new();
+    let recent = app().map(|a| a.settings.borrow().recent_tags.clone()).unwrap_or_default();
+    let selected = paths.iter().take(200).flat_map(|p| util::tags_of(p));
+    let finder = crate::fs::tags::finder_tag_names();
+    let colors = crate::fs::tags::COLORS.iter().map(|(name, _)| name.to_string());
+    for name in recent.into_iter().chain(selected).chain(finder).chain(colors) {
+        if !known.iter().any(|k| k.eq_ignore_ascii_case(&name)) {
+            known.push(name);
+        }
+    }
+    let Some(tags) = dialogs::prompt_tags(
         &format!("Tags for {what}"),
-        "Separate tags with commas. Finder's colors (Red, Orange, Yellow, Green, Blue, Purple, Gray) work as tags. Leave it empty to remove all tags.",
+        "Type a tag and press Return or a comma; names you have used are suggested. Finder's colors (Red, Orange, Yellow, Green, Blue, Purple, Gray) work as tags. Leave it empty to remove all tags.",
         "Set Tags",
         &current,
+        known,
     ) else {
         return;
     };
-    let tags: Vec<String> = text.split(',').map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).collect();
     let failed: Vec<String> =
         paths.iter().filter_map(|p| util::set_tags(p, &tags).err().map(|e| format!("{}: {e}", title_of(p)))).collect();
+    update_settings(|s| {
+        for tag in tags.iter().rev() {
+            s.recent_tags.retain(|t| !t.eq_ignore_ascii_case(tag));
+            s.recent_tags.insert(0, tag.clone());
+        }
+        s.recent_tags.truncate(50);
+    });
     oplog::record(
         oplog::Kind::Change,
         format!("Tagged {what}: {}", if tags.is_empty() { "no tags".into() } else { tags.join(", ") }),
@@ -5329,7 +5369,7 @@ pub fn reload_sidebar() {
 // Sites and connections.
 
 /// A sidebar site command.
-fn site_action(action: sidebar::SiteAction, site_id: Option<String>) {
+pub(super) fn site_action(action: sidebar::SiteAction, site_id: Option<String>) {
     use sidebar::SiteAction;
     tracing::debug!("site action {action:?} on {site_id:?}");
     let Some(app) = app() else { return };

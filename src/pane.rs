@@ -33,10 +33,31 @@ pub enum GroupBy {
     Size,
     /// By Finder tag (an item's first tag; on the Mac).
     Tag,
+    /// By the first letter of the name.
+    Name,
+    /// By extension ("PDF", "No Extension").
+    Extension,
+    /// By when the item was made (on the Mac).
+    Created,
+    /// By when the item was last opened (Spotlight, on the Mac).
+    Opened,
+    /// By owner.
+    Owner,
 }
 
 impl GroupBy {
-    pub const ALL: [GroupBy; 5] = [GroupBy::None, GroupBy::Kind, GroupBy::Modified, GroupBy::Size, GroupBy::Tag];
+    pub const ALL: [GroupBy; 10] = [
+        GroupBy::None,
+        GroupBy::Kind,
+        GroupBy::Modified,
+        GroupBy::Size,
+        GroupBy::Tag,
+        GroupBy::Name,
+        GroupBy::Extension,
+        GroupBy::Created,
+        GroupBy::Opened,
+        GroupBy::Owner,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -45,6 +66,11 @@ impl GroupBy {
             GroupBy::Modified => "Date Modified",
             GroupBy::Size => "Size",
             GroupBy::Tag => "Tags",
+            GroupBy::Name => "Name",
+            GroupBy::Extension => "Extension",
+            GroupBy::Created => "Date Created",
+            GroupBy::Opened => "Date Last Opened",
+            GroupBy::Owner => "Owner",
         }
     }
 }
@@ -427,6 +453,21 @@ impl PaneState {
                 .iter()
                 .map(|e| match self.group {
                     GroupBy::Tag => self.tag_group(e),
+                    GroupBy::Created => {
+                        let made = if self.fs.is_local() {
+                            std::fs::symlink_metadata(&e.path).and_then(|m| m.created()).ok()
+                        } else {
+                            None
+                        };
+                        match made {
+                            Some(time) => date_group(today, local_date(time)),
+                            None => (i64::MAX, "Unknown Date".into()),
+                        }
+                    }
+                    GroupBy::Opened => match self.meta.get(&e.path).and_then(|m| m.last_opened) {
+                        Some(time) => date_group(today, local_date(time)),
+                        None => (i64::MAX, "Never Opened".into()),
+                    },
                     group => group_key(group, e, today, self.kind_label),
                 })
                 .collect();
@@ -818,7 +859,26 @@ fn date_group(today: Date, date: Date) -> (i64, String) {
 /// An entry's group (order, then title) for a grouping.
 fn group_key(group: GroupBy, entry: &Entry, today: Date, kind: KindLabel) -> (i64, String) {
     match group {
-        GroupBy::None | GroupBy::Tag => (0, String::new()),
+        GroupBy::None | GroupBy::Tag | GroupBy::Created | GroupBy::Opened => (0, String::new()),
+        GroupBy::Name => match entry.name.chars().next() {
+            Some(c) if c.is_alphabetic() => (1, c.to_uppercase().collect()),
+            Some(c) if c.is_ascii_digit() => (0, "0 to 9".into()),
+            _ => (2, "Other".into()),
+        },
+        GroupBy::Extension => {
+            let extension = Path::new(&entry.name).extension().map(|e| e.to_string_lossy().to_uppercase());
+            match extension {
+                _ if entry.is_folder_like() && !entry.package => (0, "Folders".into()),
+                Some(extension) if !entry.name.starts_with('.') || entry.name.matches('.').count() > 1 => {
+                    (1, extension)
+                }
+                _ => (2, "No Extension".into()),
+            }
+        }
+        GroupBy::Owner => match &entry.owner {
+            Some(owner) => (0, owner.clone()),
+            None => (1, "Unknown Owner".into()),
+        },
         GroupBy::Kind => (i64::from(!entry.is_folder_like()), kind(entry)),
         GroupBy::Modified => match entry.modified {
             Some(time) => date_group(today, local_date(time)),
@@ -1072,5 +1132,30 @@ mod tests {
         assert_eq!(selection_summary(pane.entries(), &[1]), "1 of 2 selected, 5 bytes");
         assert_eq!(pane.row_starting_with("B"), Some(1));
         assert_eq!(title_of(Path::new("/")), "Macintosh HD");
+    }
+
+    #[test]
+    fn groups_by_name_extension_and_owner() {
+        let entry = |name: &str, folder: bool, owner: Option<&str>| Entry {
+            name: name.into(),
+            path: PathBuf::from("/x").join(name),
+            kind: if folder { fs::EntryKind::Folder } else { fs::EntryKind::File },
+            size: 1,
+            modified: None,
+            hidden: name.starts_with('.'),
+            package: false,
+            permissions: None,
+            owner: owner.map(str::to_string),
+            group: None,
+        };
+        let today = (2026, 12, 12);
+        let kind: KindLabel = |_| String::new();
+        let key = |g, e: &Entry| group_key(g, e, today, kind).1;
+        assert_eq!(key(GroupBy::Name, &entry("apple.txt", false, None)), "A");
+        assert_eq!(key(GroupBy::Name, &entry("2026 notes", false, None)), "0 to 9");
+        assert_eq!(key(GroupBy::Extension, &entry("a.pdf", false, None)), "PDF");
+        assert_eq!(key(GroupBy::Extension, &entry(".zshrc", false, None)), "No Extension");
+        assert_eq!(key(GroupBy::Extension, &entry("Photos", true, None)), "Folders");
+        assert_eq!(key(GroupBy::Owner, &entry("a", false, Some("root"))), "root");
     }
 }

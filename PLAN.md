@@ -29,7 +29,7 @@ A native dual-pane file manager and file transfer client for macOS on Apple sili
 | `ui::activity` | A row per running job, with progress, Stop, and Pause; the transfer queue (reordering, Start Now, Pause All, Stop All) | Yes |
 | `ui::dialogs` | Conflict and error alerts (queued, one at a time), text prompts | Yes |
 | `ui::multi_rename`, `ui::rename_history`, `ui::subtitles` | The Rename Multiple Items window (with lookups in the background); Rename History; Download Subtitles | Yes |
-| `ui::env_window`, `ui::status_item` | The Environment Variables window; the menu bar icon | Yes |
+| `ui::env_window`, `ui::status_item`, `ui::tab_button` | The Environment Variables window; the menu bar icon; a pane's tab (drops, and dragging to the other pane) | Yes |
 | `ui::preview`, `ui::oplog` | The preview pane, and the session's operation log it shows | Yes |
 | `ui::promises` | File promises for dragging server items to Finder | Yes |
 | `ui::palette` | The command palette | Yes |

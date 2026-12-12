@@ -22,6 +22,22 @@ pub const COLORS: [(&str, u8); 7] =
 
 const ATTRIBUTE: &str = "com.apple.metadata:_kMDItemUserTags";
 
+/// The tags Finder lists in its sidebar and Tags settings (its favorites),
+/// without the color names ("Grey" is Finder's spelling of Gray).
+pub fn finder_tag_names() -> Vec<String> {
+    use objc2_foundation::NSUserDefaults;
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let Some(finder) = defaults.persistentDomainForName(&NSString::from_str("com.apple.finder")) else {
+        return Vec::new();
+    };
+    let Some(list) = finder.objectForKey(&NSString::from_str("FavoriteTagNames")) else { return Vec::new() };
+    let Some(list) = list.downcast_ref::<NSArray>() else { return Vec::new() };
+    list.iter()
+        .filter_map(|name| name.downcast_ref::<NSString>().map(|n| n.to_string()))
+        .filter(|name| !name.is_empty() && name != "Grey" && !COLORS.iter().any(|(c, _)| c == name))
+        .collect()
+}
+
 /// The tags of a file (none if it has none or they cannot be read).
 pub fn read(path: &Path) -> Vec<Tag> {
     let Ok(file) = CString::new(path.as_os_str().as_encoded_bytes()) else { return Vec::new() };

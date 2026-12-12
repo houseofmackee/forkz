@@ -142,6 +142,11 @@ pub enum Command {
     EnvironmentVariables,
     DownloadSubtitles,
     RenameHistory,
+    GroupName,
+    GroupExtension,
+    GroupCreated,
+    GroupOpened,
+    GroupOwner,
 }
 
 impl Command {
@@ -214,6 +219,11 @@ impl Command {
             Command::GroupModified => Some(GroupBy::Modified),
             Command::GroupSize => Some(GroupBy::Size),
             Command::GroupTag => Some(GroupBy::Tag),
+            Command::GroupName => Some(GroupBy::Name),
+            Command::GroupExtension => Some(GroupBy::Extension),
+            Command::GroupCreated => Some(GroupBy::Created),
+            Command::GroupOpened => Some(GroupBy::Opened),
+            Command::GroupOwner => Some(GroupBy::Owner),
             _ => None,
         }
     }
@@ -353,6 +363,11 @@ impl Command {
         Command::EnvironmentVariables,
         Command::DownloadSubtitles,
         Command::RenameHistory,
+        Command::GroupName,
+        Command::GroupExtension,
+        Command::GroupCreated,
+        Command::GroupOpened,
+        Command::GroupOwner,
     ];
 
     pub fn tag(self) -> isize {
@@ -457,6 +472,11 @@ impl Command {
             Command::GroupModified => "Group by Date Modified",
             Command::GroupSize => "Group by Size",
             Command::GroupTag => "Group by Tags",
+            Command::GroupName => "Group by Name",
+            Command::GroupExtension => "Group by Extension",
+            Command::GroupCreated => "Group by Date Created",
+            Command::GroupOpened => "Group by Date Last Opened",
+            Command::GroupOwner => "Group by Owner",
             Command::UseAsDefaultView => "Use as Default View",
             Command::ResetFolderView => "Reset to Default View",
             Command::DisconnectAll => "Disconnect All",
@@ -606,6 +626,11 @@ impl Command {
             | Command::GroupModified
             | Command::GroupSize
             | Command::GroupTag
+            | Command::GroupName
+            | Command::GroupExtension
+            | Command::GroupCreated
+            | Command::GroupOpened
+            | Command::GroupOwner
             | Command::UseAsDefaultView
             | Command::ResetFolderView
             | Command::DisconnectAll => ("", cmd),

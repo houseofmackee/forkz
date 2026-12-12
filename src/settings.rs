@@ -60,6 +60,8 @@ pub struct Settings {
     pub sidebar_order: std::collections::BTreeMap<String, Vec<String>>,
     /// The drop stack's files (where they are).
     pub drop_stack: Vec<PathBuf>,
+    /// Tags set with Tags…, the latest first (suggested when typing).
+    pub recent_tags: Vec<String>,
     /// Views remembered for folders (with Remember view settings for each
     /// folder), the latest last.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -551,6 +553,7 @@ impl Default for Settings {
             tools: example_tools(),
             sidebar_order: std::collections::BTreeMap::new(),
             drop_stack: Vec::new(),
+            recent_tags: Vec::new(),
             folder_views: Vec::new(),
             terminal_follows: true,
             show_item_info: false,

@@ -553,6 +553,27 @@ define_class!(
             self.path_item_clicked(sender);
         }
 
+        /// The button left of the path bar: recent folders and servers.
+        #[unsafe(method(placesMenu:))]
+        fn places_menu(&self, sender: &NSButton) {
+            self.show_places_menu(sender);
+        }
+
+        #[unsafe(method(openRecentPlace:))]
+        fn open_recent_place(&self, sender: &objc2_app_kit::NSMenuItem) {
+            self.focus();
+            super::open_recent(sender.tag() as usize);
+        }
+
+        #[unsafe(method(openServerPlace:))]
+        fn open_server_place(&self, sender: &objc2_app_kit::NSMenuItem) {
+            let id = sender.representedObject().and_then(|o| o.downcast::<NSString>().ok()).map(|s| s.to_string());
+            if let Some(id) = id {
+                self.focus();
+                super::site_action(super::sidebar::SiteAction::Connect, Some(id));
+            }
+        }
+
         #[unsafe(method(selectTab:))]
         fn select_tab_action(&self, sender: &NSButton) {
             self.select_tab(sender.tag() as usize);
@@ -696,6 +717,11 @@ define_class!(
             row: NSInteger,
             operation: NSTableViewDropOperation,
         ) -> NSDragOperation {
+            // A tab from the other pane: it moves here.
+            if let Some((from, _)) = super::tab_button::dragged_tab(info) {
+                table.setDropRow_dropOperation(-1, NSTableViewDropOperation::On);
+                return if from == self.index() { NSDragOperation::None } else { NSDragOperation::Move };
+            }
             let Some(target) = self.drop_target(row, operation) else {
                 table.setDropRow_dropOperation(-1, NSTableViewDropOperation::On);
                 return self.drop_operation(info, &self.location());
@@ -714,6 +740,9 @@ define_class!(
             row: NSInteger,
             operation: NSTableViewDropOperation,
         ) -> bool {
+            if let Some((from, tab)) = super::tab_button::dragged_tab(info) {
+                return super::tab_button::move_tab(from, tab, self.index()).into();
+            }
             self.accept_drop_at(info, row, operation)
         }
     }
@@ -1489,7 +1518,10 @@ impl PaneController {
             NSDragOperation::Copy | NSDragOperation::Move | NSDragOperation::Generic,
             false,
         );
-        table.registerForDraggedTypes(&NSArray::from_retained_slice(&drag_types()));
+        // Files, and tabs from the other pane.
+        let mut types = drag_types();
+        types.push(ns(super::tab_button::TAB_TYPE));
+        table.registerForDraggedTypes(&NSArray::from_retained_slice(&types));
         let sort = self.ivars().state.borrow().sort;
         let descriptor = NSSortDescriptor::sortDescriptorWithKey_ascending(Some(&ns(sort.key.id())), sort.ascending);
         table.setSortDescriptors(&NSArray::from_slice(&[&*descriptor]));
@@ -1554,8 +1586,25 @@ impl PaneController {
         refresh.setBordered(false);
         refresh.setToolTip(Some(&ns("Refresh this pane")));
         refresh.setContentHuggingPriority_forOrientation(750.0, NSLayoutConstraintOrientation::Horizontal);
+        // Recent folders and servers, on the Mac and off it.
+        let places = unsafe {
+            NSButton::buttonWithImage_target_action(
+                &super::util::symbol("clock.arrow.circlepath", "Recent Places").unwrap_or_default(),
+                Some(self),
+                Some(sel!(placesMenu:)),
+                mtm,
+            )
+        };
+        places.setBordered(false);
+        places.setToolTip(Some(&ns("Recent folders and servers")));
+        places.setContentHuggingPriority_forOrientation(750.0, NSLayoutConstraintOrientation::Horizontal);
         let path_row = NSStackView::stackViewWithViews(
-            &NSArray::from_slice(&[&*path_control as &NSView, &*refresh as &NSView, &*filter as &NSView]),
+            &NSArray::from_slice(&[
+                &*places as &NSView,
+                &*path_control as &NSView,
+                &*refresh as &NSView,
+                &*filter as &NSView,
+            ]),
             mtm,
         );
         path_row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
@@ -1780,9 +1829,8 @@ impl PaneController {
                 .collect()
         };
         for (index, (title, local)) in titles.into_iter().enumerate() {
-            let button = unsafe {
-                NSButton::buttonWithTitle_target_action(&ns(&title), Some(self), Some(sel!(selectTab:)), mtm)
-            };
+            let target: &AnyObject = self.as_ref();
+            let button = super::tab_button::TabButton::new(self.index(), index, &title, target, sel!(selectTab:), mtm);
             button.setButtonType(objc2_app_kit::NSButtonType::PushOnPushOff);
             button.setBezelStyle(objc2_app_kit::NSBezelStyle::Push);
             button.setControlSize(objc2_app_kit::NSControlSize::Small);
@@ -1986,7 +2034,11 @@ impl PaneController {
     pub fn read_metadata(&self) {
         let state = self.ivars().state.borrow();
         let columns = super::visible_columns(true);
-        if !state.is_local() || !columns.iter().any(|c| crate::fs::metadata::COLUMNS.contains(&c.as_str())) {
+        // Also when grouped by Date Last Opened (Spotlight knows it).
+        let grouped = state.group_by() == crate::pane::GroupBy::Opened;
+        if !state.is_local()
+            || (!grouped && !columns.iter().any(|c| crate::fs::metadata::COLUMNS.contains(&c.as_str())))
+        {
             return;
         }
         let generation = state.generation();
@@ -2108,6 +2160,67 @@ impl PaneController {
 
     pub fn index(&self) -> usize {
         self.ivars().index
+    }
+
+    /// The menu of recent folders (on the Mac and on servers) and saved
+    /// servers, under `button`.
+    fn show_places_menu(&self, button: &NSButton) {
+        let mtm = self.mtm();
+        let menu = objc2_app_kit::NSMenu::new(mtm);
+        menu.setAutoenablesItems(false);
+        let heading = |title: &str| {
+            let item = objc2_app_kit::NSMenuItem::new(mtm);
+            item.setTitle(&ns(title));
+            item.setEnabled(false);
+            item
+        };
+        let Some(app) = super::app() else { return };
+        let recent = app.settings.borrow().recent_folders.clone();
+        let sites = app.sites.borrow().sites.clone();
+        menu.addItem(&heading(if recent.is_empty() { "No Recent Folders" } else { "Recent Folders" }));
+        for (index, folder) in recent.iter().enumerate() {
+            let item = unsafe {
+                objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(
+                    objc2_app_kit::NSMenuItem::alloc(mtm),
+                    &ns(&super::recent_title(folder)),
+                    Some(sel!(openRecentPlace:)),
+                    &ns(""),
+                )
+            };
+            item.setTag(index as isize);
+            let icon = if folder.site.is_some() {
+                super::util::symbol("server.rack", "Server").unwrap_or_else(super::util::folder_icon)
+            } else {
+                super::util::icon_for_path(&folder.path)
+            };
+            icon.setSize(NSSize::new(16.0, 16.0));
+            item.setImage(Some(&icon));
+            unsafe { item.setTarget(Some(self)) };
+            menu.addItem(&item);
+        }
+        if !sites.is_empty() {
+            menu.addItem(&objc2_app_kit::NSMenuItem::separatorItem(mtm));
+            menu.addItem(&heading("Servers"));
+            for site in &sites {
+                let item = unsafe {
+                    objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(
+                        objc2_app_kit::NSMenuItem::alloc(mtm),
+                        &ns(&site.name),
+                        Some(sel!(openServerPlace:)),
+                        &ns(""),
+                    )
+                };
+                unsafe { item.setRepresentedObject(Some(&ns(&site.id))) };
+                if let Some(icon) = super::util::symbol("server.rack", "Server") {
+                    icon.setSize(NSSize::new(16.0, 16.0));
+                    item.setImage(Some(&icon));
+                }
+                unsafe { item.setTarget(Some(self)) };
+                menu.addItem(&item);
+            }
+        }
+        let below = objc2_foundation::NSPoint::new(0.0, button.bounds().size.height + 4.0);
+        menu.popUpMenuPositioningItem_atLocation_inView(None, below, Some(button));
     }
 
     /// Where a popover about the items goes (the share sheet): the
@@ -2914,6 +3027,9 @@ impl PaneController {
         self.table().reloadData();
         self.select_paths(&selected);
         self.update_status();
+        if group == crate::pane::GroupBy::Opened {
+            self.read_metadata();
+        }
     }
 
     pub fn sort(&self) -> Sort {

@@ -7,6 +7,13 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+### Added
+
+- Tags… suggests tags as you type: the ones you used lately, the selection's, and Finder's.
+- A button at the left of each path bar lists recent folders, on the Mac and on servers, and saved servers.
+- Group By also groups by date created, date last opened, first letter of the name, extension, and owner.
+- Tabs take dropped files (copied or moved into the tab's folder), and show their folder when files are held over them. A tab can be dragged to the other pane.
+
 ## [0.35.0] - 2026-12-12
 
 ### Added
