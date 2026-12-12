@@ -334,4 +334,13 @@ mod tests {
         assert_eq!((first["n"].as_str(), first["t"].as_str()), ("Breaking Bad", "Pilot"));
         assert_eq!(results[1].as_ref().unwrap()["t"], "Bit by a Dead Bee");
     }
+
+    /// TheMovieDB for real: needs FORKZ_TMDB_API_KEY; `cargo test -- --ignored tmdb_live`.
+    #[test]
+    #[ignore]
+    fn tmdb_live() {
+        let results = look_up(Database::Tmdb, &[parse("the.matrix.1999.1080p")], &AtomicBool::new(false), &mut |_| {});
+        let movie = results[0].as_ref().unwrap();
+        assert_eq!((movie["n"].as_str(), movie["y"].as_str(), movie["vf"].as_str()), ("The Matrix", "1999", "1080p"));
+    }
 }

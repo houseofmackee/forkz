@@ -98,7 +98,12 @@ fn search_query(hash: Option<&str>, release: &Release, language: &str) -> String
         parameters.push(("year", year.to_string()));
     }
     parameters.sort_by_key(|(name, _)| *name);
-    parameters.iter().map(|(name, value)| format!("{name}={}", http::encode_value(value))).collect::<Vec<_>>().join("&")
+    // Spaces as "+", as OpenSubtitles writes them (else it redirects).
+    parameters
+        .iter()
+        .map(|(name, value)| format!("{name}={}", http::encode_value(value).replace("%20", "+")))
+        .collect::<Vec<_>>()
+        .join("&")
 }
 
 /// Why a download did not happen.
@@ -291,11 +296,24 @@ mod tests {
         let found = read_candidates(&value);
         assert_eq!(found.iter().map(|c| c.file_id).collect::<Vec<_>>(), [2, 1], "the hash match first");
         let query = search_query(Some("abc"), &parse::parse("The.Show.S01E02"), "EN");
-        assert_eq!(query, "episode_number=2&languages=en&moviehash=abc&query=the%20show&season_number=1");
+        assert_eq!(query, "episode_number=2&languages=en&moviehash=abc&query=the+show&season_number=1");
         let dir = tempfile::tempdir().unwrap();
         let video = dir.path().join("Movie.mkv");
         assert_eq!(subtitle_path(&video, "en", "srt"), dir.path().join("Movie.en.srt"));
         std::fs::write(dir.path().join("Movie.en.srt"), "").unwrap();
         assert_eq!(subtitle_path(&video, "en", "srt"), dir.path().join("Movie.en 2.srt"));
+    }
+
+    /// OpenSubtitles for real (a search only, no download): needs
+    /// FORKZ_OPENSUBTITLES_API_KEY; `cargo test -- --ignored opensubtitles_live`.
+    #[test]
+    #[ignore]
+    fn opensubtitles_live() {
+        let client = Client::new().expect("FORKZ_OPENSUBTITLES_API_KEY");
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("The.Matrix.1999.1080p.mkv");
+        std::fs::write(&video, b"x").unwrap();
+        let found = client.search(&video, "en").unwrap();
+        assert!(!found.is_empty());
     }
 }
