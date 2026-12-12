@@ -7,6 +7,8 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-12
+
 ### Added
 
 - Environment Variables (Commands menu): what a new terminal window gets, and where each variable comes from, down to the file and line (or the login session, or the shell). For PATH, each folder with where it came from, and whether it exists or is listed twice. Variables can be added, changed, and removed, and Clean Up offers fixes for missing and repeated PATH folders, overridden lines, and empty variables; every change is shown first, and files are backed up.
@@ -619,7 +621,8 @@ the GitHub release and Sparkle's update window show.
 - Drag and drop between panes and with Finder; Copy and Paste of files.
 - Quick Look, hidden files toggle, live folder updates, and keyboard shortcuts for every command.
 
-[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/houseofmackee/forkz/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/houseofmackee/forkz/compare/v0.31.3...v0.32.0
 [0.31.3]: https://github.com/houseofmackee/forkz/compare/v0.31.2...v0.31.3
 [0.31.2]: https://github.com/houseofmackee/forkz/compare/v0.31.1...v0.31.2
