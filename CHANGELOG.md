@@ -7,6 +7,11 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+### Added
+
+- Environment Variables (Commands menu): what a new terminal window gets, and where each variable comes from, down to the file and line (or the login session, or the shell). For PATH, each folder with where it came from, and whether it exists or is listed twice. Variables can be added, changed, and removed, and Clean Up offers fixes for missing and repeated PATH folders, overridden lines, and empty variables; every change is shown first, and files are backed up.
+- The file viewer can open at a line.
+
 ## [0.32.0] - 2026-12-12
 
 ### Added

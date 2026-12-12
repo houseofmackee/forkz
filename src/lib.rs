@@ -3,6 +3,7 @@
 pub mod alerts;
 pub mod awake;
 pub mod cli;
+pub mod env;
 pub mod fs;
 pub mod links;
 pub mod mcp;

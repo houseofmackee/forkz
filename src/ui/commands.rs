@@ -139,6 +139,7 @@ pub enum Command {
     CloseTabsToRight,
     NewFolderInOther,
     ShowItemInfo,
+    EnvironmentVariables,
 }
 
 impl Command {
@@ -347,6 +348,7 @@ impl Command {
         Command::CloseTabsToRight,
         Command::NewFolderInOther,
         Command::ShowItemInfo,
+        Command::EnvironmentVariables,
     ];
 
     pub fn tag(self) -> isize {
@@ -509,6 +511,7 @@ impl Command {
             Command::CloseTabsToRight => "Close Tabs to the Right",
             Command::NewFolderInOther => "New Folder in Other Pane",
             Command::ShowItemInfo => "Show Item Info",
+            Command::EnvironmentVariables => "Environment Variables\u{2026}",
         }
     }
 
@@ -654,7 +657,8 @@ impl Command {
             | Command::CloseTabsToLeft
             | Command::CloseTabsToRight
             | Command::NewFolderInOther
-            | Command::ShowItemInfo => ("", cmd),
+            | Command::ShowItemInfo
+            | Command::EnvironmentVariables => ("", cmd),
             // Option-Command-W, as in Safari.
             Command::CloseOtherTabs => ("w", cmd | NSEventModifierFlags::Option),
             // F3, as in Total Commander (also handled in the lists).
@@ -752,6 +756,7 @@ impl Command {
             CommandPalette => "command",
             SyncFolders => "arrow.triangle.2.circlepath",
             FindDuplicates => "doc.on.doc.fill",
+            EnvironmentVariables => "dollarsign.square",
             DiskUsage => "chart.pie",
             ShowDropStack => "tray.and.arrow.down",
             ToggleTerminal => "apple.terminal",

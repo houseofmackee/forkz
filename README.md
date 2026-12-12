@@ -160,6 +160,12 @@ Find Duplicates (Commands menu) looks through a folder on the Mac and everything
 
 Disk Usage (Commands menu) measures the pane's folder and everything in it, on the Mac or on a server, and shows it as a tree, largest first: each item's size, its share of its folder as a bar, and how many files it holds. Open folders to see what takes the space; very full folders sum up their smallest items in one row. Show in Pane (or a double-click) selects an item in the active pane, and on the Mac, Move to Trash removes it right there.
 
+### Environment Variables
+
+Environment Variables (Commands menu) shows what a new terminal window gets, and where each variable comes from. forkz starts your login shell (zsh or bash) as Terminal does, with tracing on, so every variable is listed with the file and line that set it (your startup files, the files they load, or /etc), or as coming from the login session macOS starts or from the shell itself. Selecting a variable lists every line that sets it, in the order they run; for PATH, each folder with where it came from (folders added by path_helper point to their file in /etc/paths.d), whether it exists, and whether it is listed twice. Open Source shows the line in the viewer. Values of variables named like tokens, keys, and passwords stay hidden until Show Secrets is ticked.
+
+Add, Change, Remove, and Add to PATH edit your own startup files (never /etc): a value is changed on the line that sets it when that line does nothing else, and otherwise set again at the end of ~/.zshrc. Clean Up looks for PATH folders that do not exist or are listed twice, lines a later line overrides, empty variables, and secrets kept in plain text, and offers fixes to tick. Every change is shown before it is saved, each file is backed up first (in ~/Library/Application Support/forkz/env-backups), and lines are turned into comments rather than deleted. Changes apply to terminal windows opened afterwards.
+
 ### Drop Stack
 
 Window > Show Drop Stack (also a toolbar button) opens a small shelf that floats above other windows, Finder included. Drop files on it from any folder to gather them, then drag them out together onto a pane or into Finder, or copy or move them to the active pane's folder (on the Mac or a server) with its buttons. The stack keeps where the files are, not copies, and remembers them between launches; files moved away leave it.

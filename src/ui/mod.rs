@@ -10,6 +10,7 @@ mod dialogs;
 mod diff_window;
 mod drop_stack;
 mod duplicates_window;
+mod env_window;
 mod file_tools;
 mod file_viewer;
 mod filters_editor;
@@ -1155,6 +1156,7 @@ fn main_menu(
     command(&commands, Command::RepeatLast);
     separator(&commands);
     command(&commands, Command::AppCleaner);
+    command(&commands, Command::EnvironmentVariables);
     separator(&commands);
     for c in [Command::CopyToOther, Command::MoveToOther, Command::CopyToSeveral] {
         command(&commands, c);
@@ -1484,6 +1486,7 @@ pub fn run_command(command: Command, pane: Option<usize>) {
         Command::ComparePanes => compare_panes(&app),
         Command::FlatView => search::flat_view(&pane),
         Command::FindDuplicates => duplicates_window::open(pane.location()),
+        Command::EnvironmentVariables => env_window::open(),
         Command::SyncBrowsing => toggle_sync_browsing(),
         Command::ExpandPreview => toggle_preview_expanded(),
         Command::ToggleFilters => update_settings(|s| s.filters_on = !s.filters_on),

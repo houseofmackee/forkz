@@ -68,6 +68,8 @@ pub struct ViewerIvars {
     edited: Cell<bool>,
     language: Cell<Option<crate::fs::highlight::Language>>,
     /// Counts edits, so highlighting waits for a pause in typing.
+    /// A line to show once loaded (1-based; 0: none).
+    go_to: Cell<usize>,
     edits: Cell<u64>,
 }
 
@@ -154,6 +156,11 @@ define_class!(
 
 /// Opens a viewer for a file.
 pub fn open(fs: FsRef, path: PathBuf, size: u64) {
+    open_at_line(fs, path, size, 0);
+}
+
+/// Opens a viewer for a file, showing line `line` (1-based; 0: the top).
+pub fn open_at_line(fs: FsRef, path: PathBuf, size: u64, line: usize) {
     let mtm = mtm();
     let viewer = Viewer::alloc(mtm).set_ivars(ViewerIvars {
         parts: OnceCell::new(),
@@ -166,6 +173,7 @@ pub fn open(fs: FsRef, path: PathBuf, size: u64) {
         edited: Cell::new(false),
         language: Cell::new(crate::fs::highlight::language_for(&crate::pane::title_of(&path))),
         edits: Cell::new(0),
+        go_to: Cell::new(line),
     });
     let viewer: Retained<Viewer> = unsafe { msg_send![super(viewer), init] };
     viewer.build(&path, mtm);
@@ -352,6 +360,32 @@ impl Viewer {
         parts.mode.setSelectedSegment(isize::from(binary));
         self.show_mode();
         self.highlight();
+        self.show_line(&text);
+    }
+
+    /// Selects and scrolls to the line asked for (if any).
+    fn show_line(&self, text: &str) {
+        let line = self.ivars().go_to.replace(0);
+        if line == 0 {
+            return;
+        }
+        // In UTF-16 units, as NSString counts.
+        let mut start = 0usize;
+        let mut length = 0usize;
+        for (i, l) in text.split('\n').enumerate() {
+            if i + 1 == line {
+                length = l.encode_utf16().count();
+                break;
+            }
+            start += l.encode_utf16().count() + 1;
+        }
+        let range = objc2_foundation::NSRange::new(start, length);
+        let view = &self.parts().text;
+        if start + length <= view.string().length() {
+            view.setSelectedRange(range);
+            view.scrollRangeToVisible(range);
+            view.showFindIndicatorForRange(range);
+        }
     }
 
     /// Colors code (whole files up to 2 MB).
