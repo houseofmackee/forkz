@@ -3104,6 +3104,24 @@ impl PaneController {
         }
     }
 
+    /// Leaves a folder on the Mac that is going away (a volume being
+    /// ejected): this pane and its tabs showing anything in it go to the
+    /// home folder.
+    pub fn leave_folder(&self, folder: &Path) {
+        let home = vfs::local().home();
+        for state in self.ivars().tabs.borrow_mut().iter_mut().flatten() {
+            if state.is_local() && state.location().starts_with(folder) {
+                state.navigate_to(vfs::local(), home.clone());
+            }
+        }
+        if self.is_local() && self.location().starts_with(folder) {
+            self.ivars().state.borrow_mut().navigate_to(vfs::local(), home);
+            self.refresh(Some(&[]));
+            self.start_loading();
+            super::location_changed(self.index());
+        }
+    }
+
     pub fn go_up(&self) {
         let came_from = self.ivars().state.borrow_mut().go_up();
         self.after_history(came_from);

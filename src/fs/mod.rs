@@ -20,24 +20,40 @@ pub mod taken;
 pub mod tree;
 pub mod usage;
 
+/// A mounted volume, as the sidebar shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Volume {
+    /// Where it is mounted ("/Volumes/Backup").
+    pub path: std::path::PathBuf,
+    /// A network share (SMB, AFP, NFS, WebDAV), not a disk on this Mac.
+    pub network: bool,
+    /// What is mounted: a server's share ("//me@server/Share") or a disk
+    /// ("/dev/disk4s1").
+    pub source: String,
+}
+
 /// The mounted volumes Finder would show: real mounts in /Volumes that are
 /// not marked "don't browse" (Time Machine's snapshots and backups are),
 /// by mount point. Empty folders left in /Volumes are not mounts and are
 /// left out.
-pub fn browsable_volumes() -> Vec<std::path::PathBuf> {
+pub fn browsable_volumes() -> Vec<Volume> {
     let mut mounts: *mut libc::statfs = std::ptr::null_mut();
     let count = unsafe { libc::getmntinfo(&mut mounts, libc::MNT_NOWAIT) };
     if count <= 0 || mounts.is_null() {
         return Vec::new();
     }
     let all = unsafe { std::slice::from_raw_parts(mounts, count as usize) };
+    let text =
+        |chars: &[libc::c_char]| unsafe { std::ffi::CStr::from_ptr(chars.as_ptr()) }.to_string_lossy().into_owned();
     all.iter()
         .filter(|m| m.f_flags & libc::MNT_DONTBROWSE as u32 == 0)
-        .map(|m| {
-            let name = unsafe { std::ffi::CStr::from_ptr(m.f_mntonname.as_ptr()) };
-            std::path::PathBuf::from(name.to_string_lossy().into_owned())
+        .map(|m| Volume {
+            path: std::path::PathBuf::from(text(&m.f_mntonname)),
+            // Not marked local: a file system over the network.
+            network: m.f_flags & libc::MNT_LOCAL as u32 == 0,
+            source: text(&m.f_mntfromname),
         })
-        .filter(|path| path.parent() == Some(std::path::Path::new("/Volumes")))
+        .filter(|v| v.path.parent() == Some(std::path::Path::new("/Volumes")))
         .collect()
 }
 pub mod view;

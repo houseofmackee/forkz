@@ -7,6 +7,14 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-12
+
+### Added
+
+- The Mac stays awake while forkz copies, moves, deletes, or compares files for a sync, in the app, from the command line, and in scheduled synclets (the screen may still sleep). On by default; Settings > Transfers turns it off.
+- Network volumes stand out in the sidebar's Locations, with a networked-drive icon and their server's address when you point at them.
+- An eject button on every volume but the startup disk: network shares are unmounted, and drives and disk images ejected, as in Finder. Panes showing the volume go to the home folder first, and if macOS refuses, forkz says which app is using it.
+
 ## [0.31.3] - 2026-12-09
 
 ### Security
@@ -606,7 +614,8 @@ the GitHub release and Sparkle's update window show.
 - Drag and drop between panes and with Finder; Copy and Paste of files.
 - Quick Look, hidden files toggle, live folder updates, and keyboard shortcuts for every command.
 
-[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.31.3...HEAD
+[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.32.0...HEAD
+[0.32.0]: https://github.com/houseofmackee/forkz/compare/v0.31.3...v0.32.0
 [0.31.3]: https://github.com/houseofmackee/forkz/compare/v0.31.2...v0.31.3
 [0.31.2]: https://github.com/houseofmackee/forkz/compare/v0.31.1...v0.31.2
 [0.31.1]: https://github.com/houseofmackee/forkz/compare/v0.31.0...v0.31.1

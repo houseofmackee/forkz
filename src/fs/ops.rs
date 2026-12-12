@@ -441,6 +441,8 @@ enum Fxp {
 /// Runs a job to the end (or until cancelled or stopped). Remote ends get
 /// their own connection for the job.
 pub fn run(job: &Job, observer: &mut dyn Observer, cancel: CancelToken) -> Outcome {
+    // The Mac stays awake until the job is done (Settings > Transfers).
+    let _awake = crate::awake::KeepAwake::new(&format!("forkz: {}", job.title()));
     let ends = connect_patiently(&job.source_fs, observer, &cancel).and_then(|src| {
         // Copies within one server read and write at once, which an FTP
         // connection cannot do: they get a second connection.

@@ -1,6 +1,7 @@
 //! forkz: a native dual-pane file manager for macOS.
 
 pub mod alerts;
+pub mod awake;
 pub mod cli;
 pub mod fs;
 pub mod links;

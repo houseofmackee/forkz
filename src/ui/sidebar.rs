@@ -28,6 +28,8 @@ enum Row {
         path: PathBuf,
         symbol: Option<&'static str>,
         favorite: bool,
+        /// A volume that can be ejected (not the startup disk).
+        volume: Option<crate::fs::Volume>,
     },
     Site {
         id: String,
@@ -132,6 +134,19 @@ define_class!(
             };
             if site.is_some() {
                 super::site_action(SiteAction::Disconnect, site);
+            }
+        }
+
+        /// The eject button of a volume: unmounted (a network share) or
+        /// ejected (a disk).
+        #[unsafe(method(ejectVolume:))]
+        fn eject_volume(&self, sender: &objc2_app_kit::NSButton) {
+            let path = match self.ivars().rows.borrow().get(sender.tag() as usize) {
+                Some(Row::Place { path, volume: Some(volume), .. }) => Some((path.clone(), volume.network)),
+                _ => None,
+            };
+            if let Some((path, network)) = path {
+                super::eject_volume(&path, network);
             }
         }
 
@@ -517,12 +532,20 @@ impl Sidebar {
                 field.setTextColor(Some(&color));
                 Retained::into_super(Retained::into_super(field))
             }
-            Row::Place { title, path, symbol: name, .. } => {
-                let icon = name.and_then(|name| symbol(name, title)).unwrap_or_else(|| icon_for_path(path));
-                let accent =
-                    super::themed::colors().map_or_else(objc2_app_kit::NSColor::controlAccentColor, |c| c.accent);
-                let tint = name.is_some().then_some(accent);
-                cell(self.mtm(), title, &icon, tint, None, zoom)
+            Row::Place { title, path, symbol: name, volume, .. } => {
+                // A network share: a networked drive in the accent color
+                // (macOS gives shares a plain drive icon).
+                let network = volume.as_ref().filter(|v| v.network);
+                let glyph = if network.is_some() { Some("externaldrive.connected.to.line.below") } else { *name };
+                let icon = glyph.and_then(|name| symbol(name, title)).unwrap_or_else(|| icon_for_path(path));
+                let tint = glyph.is_some().then(accent);
+                let tip = network.map(|v| format!("Network volume: {}", share_address(&v.source)));
+                let view = cell(self.mtm(), title, &icon, tint, tip.as_deref(), zoom);
+                if volume.is_some() {
+                    let what = if network.is_some() { "Disconnect" } else { "Eject" };
+                    self.add_eject(&view, index, zoom, sel!(ejectVolume:), what);
+                }
+                view
             }
             Row::Site { title, detail, connected, .. } | Row::RemoteFavorite { title, detail, connected, .. } => {
                 let icon = symbol("server.rack", title).unwrap_or_else(super::util::folder_icon);
@@ -534,7 +557,7 @@ impl Sidebar {
                 };
                 let view = cell(self.mtm(), title, &icon, Some(tint), Some(&tip), zoom);
                 if *connected {
-                    self.add_eject(&view, index, zoom);
+                    self.add_eject(&view, index, zoom, sel!(ejectSite:), "Disconnect");
                 }
                 view
             }
@@ -670,11 +693,17 @@ impl Sidebar {
         for (path, name) in standard {
             if let Some(path) = path {
                 let title = if path == home { title_of(&home) } else { title_of(&path) };
-                rows.push(Row::Place { title, path, symbol: Some(name), favorite: false });
+                rows.push(Row::Place { title, path, symbol: Some(name), favorite: false, volume: None });
             }
         }
         for path in favorites {
-            rows.push(Row::Place { title: title_of(path), path: path.clone(), symbol: None, favorite: true });
+            rows.push(Row::Place {
+                title: title_of(path),
+                path: path.clone(),
+                symbol: None,
+                favorite: true,
+                volume: None,
+            });
         }
         for favorite in remote_favorites {
             // Bookmarks of deleted sites are left out.
@@ -701,10 +730,11 @@ impl Sidebar {
                 path: icloud,
                 symbol: Some("icloud"),
                 favorite: false,
+                volume: None,
             });
         }
-        for (title, path) in volumes() {
-            rows.push(Row::Place { title, path, symbol: None, favorite: false });
+        for (title, path, volume) in volumes() {
+            rows.push(Row::Place { title, path, symbol: None, favorite: false, volume });
         }
         rows.push(Row::Network);
         rows.push(Row::Header("Sites"));
@@ -743,7 +773,7 @@ impl Sidebar {
     }
 
     /// An eject button at the right of a row's cell.
-    fn add_eject(&self, view: &NSView, row: usize, zoom: f64) {
+    fn add_eject(&self, view: &NSView, row: usize, zoom: f64, action: objc2::runtime::Sel, tip: &str) {
         let mtm = self.mtm();
         let side = (16.0 * zoom).round();
         let frame = view.frame();
@@ -755,17 +785,17 @@ impl Sidebar {
             ),
         );
         button.setBordered(false);
-        if let Some(image) = symbol("eject.fill", "Disconnect") {
+        if let Some(image) = symbol("eject.fill", tip) {
             button.setImage(Some(&image));
         }
         button.setImageScaling(objc2_app_kit::NSImageScaling::ScaleProportionallyDown);
         button.setContentTintColor(Some(&objc2_app_kit::NSColor::secondaryLabelColor()));
-        button.setToolTip(Some(&ns("Disconnect")));
+        button.setToolTip(Some(&ns(tip)));
         button.setTag(row as isize);
         button.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::ViewMinXMargin);
         unsafe {
             button.setTarget(Some(self));
-            button.setAction(Some(sel!(ejectSite:)));
+            button.setAction(Some(action));
         }
         view.addSubview(&button);
         // The title makes room for it.
@@ -902,8 +932,21 @@ fn accent() -> Retained<objc2_app_kit::NSColor> {
     super::themed::colors().map_or_else(objc2_app_kit::NSColor::controlAccentColor, |c| c.accent)
 }
 
-/// Mounted volumes: the startup disk first, then /Volumes.
-fn volumes() -> Vec<(String, PathBuf)> {
+/// A share's address from what it was mounted from ("//me@server/Share"
+/// as "smb://server/Share"; NFS's "server:/export" as it is).
+fn share_address(source: &str) -> String {
+    match source.strip_prefix("//") {
+        Some(rest) => {
+            let rest = rest.split_once('@').map_or(rest, |(_, host)| host);
+            format!("smb://{rest}")
+        }
+        None => source.to_string(),
+    }
+}
+
+/// Mounted volumes: the startup disk first, then /Volumes (with what can
+/// be ejected).
+fn volumes() -> Vec<(String, PathBuf, Option<crate::fs::Volume>)> {
     let mut found = Vec::new();
     let mut startup = "Macintosh HD".to_string();
     // The startup disk appears in /Volumes as a link to "/".
@@ -916,13 +959,13 @@ fn volumes() -> Vec<(String, PathBuf)> {
     }
     // Mounted volumes only, as Finder shows them (not Time Machine's
     // snapshots and backups, nor folders left behind in /Volumes).
-    let mut others: Vec<(String, PathBuf)> = crate::fs::browsable_volumes()
+    let mut others: Vec<(String, PathBuf, Option<crate::fs::Volume>)> = crate::fs::browsable_volumes()
         .into_iter()
-        .filter_map(|path| Some((path.file_name()?.to_string_lossy().into_owned(), path)))
-        .filter(|(name, _)| !name.starts_with('.'))
+        .filter_map(|v| Some((v.path.file_name()?.to_string_lossy().into_owned(), v.path.clone(), Some(v))))
+        .filter(|(name, _, _)| !name.starts_with('.'))
         .collect();
     others.sort_by(|a, b| crate::fs::natural_cmp(&a.0, &b.0));
-    found.push((startup, PathBuf::from("/")));
+    found.push((startup, PathBuf::from("/"), None));
     found.extend(others);
     found
 }

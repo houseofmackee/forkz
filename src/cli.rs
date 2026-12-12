@@ -229,6 +229,7 @@ impl Cli {
         let transfers = &settings.transfers;
         ops::set_speed_limits(transfers.upload_limit_kbps * 1024, transfers.download_limit_kbps * 1024);
         ops::set_reliability(transfers.verify_checksums, transfers.reconnect);
+        crate::awake::set_enabled(transfers.keep_awake);
         Ok(Cli {
             sites: SiteStore::load(),
             settings,
@@ -246,6 +247,7 @@ impl Cli {
         let transfers = &settings.transfers;
         ops::set_speed_limits(transfers.upload_limit_kbps * 1024, transfers.download_limit_kbps * 1024);
         ops::set_reliability(transfers.verify_checksums, transfers.reconnect);
+        crate::awake::set_enabled(transfers.keep_awake);
         Cli {
             sites: SiteStore::load(),
             settings,

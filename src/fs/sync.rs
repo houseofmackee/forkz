@@ -121,6 +121,8 @@ pub fn compare(
     options: &Options,
     cancel: &CancelToken,
 ) -> io::Result<Vec<Item>> {
+    // Comparing large or remote folders takes a while: the Mac stays awake.
+    let _awake = crate::awake::KeepAwake::new("forkz: comparing folders to sync");
     let exclude = Patterns::new(&options.exclude);
     let mut items = Vec::new();
     // Both folders must be readable.

@@ -434,6 +434,9 @@ pub struct TransferSettings {
     /// When a connection drops, connect again and go on (up to five tries,
     /// waiting longer each time) before asking.
     pub reconnect: bool,
+    /// The Mac does not go to sleep while transfers and other file jobs
+    /// run (the display may).
+    pub keep_awake: bool,
 }
 
 impl Default for TransferSettings {
@@ -450,6 +453,7 @@ impl Default for TransferSettings {
             on_error: "ask".into(),
             verify_checksums: true,
             reconnect: true,
+            keep_awake: true,
         }
     }
 }

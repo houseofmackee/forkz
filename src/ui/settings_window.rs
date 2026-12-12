@@ -65,6 +65,7 @@ struct Controls {
     keep_dates: Retained<NSButton>,
     verify: Retained<NSButton>,
     reconnect: Retained<NSButton>,
+    keep_awake: Retained<NSButton>,
     download: Retained<NSPopUpButton>,
     upload: Retained<NSPopUpButton>,
     ask_upload: Retained<NSButton>,
@@ -500,6 +501,7 @@ impl SettingsWindow {
             keep_dates: checkbox("Keep modification dates", self, mtm),
             verify: checkbox("Check copies against the server's checksum", self, mtm),
             reconnect: checkbox("Connect again when a connection drops", self, mtm),
+            keep_awake: checkbox("Keep the Mac awake while transfers run", self, mtm),
             download: popup(&conflict_titles, self, mtm),
             upload: popup(&conflict_titles, self, mtm),
             ask_upload: checkbox("Ask before uploading a saved server file", self, mtm),
@@ -625,6 +627,14 @@ impl SettingsWindow {
                     empty(mtm),
                     note(
                         "After an upload or download, its checksum is compared with the server's (S3, Google Drive, Dropbox, OneDrive, Box, Azure, and SFTP servers that run sha256sum). A copy that differs is made again.",
+                        mtm,
+                    ),
+                ),
+                (label("Sleep:", mtm), view(&*controls.keep_awake)),
+                (
+                    empty(mtm),
+                    note(
+                        "While files are copied, moved, deleted, or compared, the Mac does not go to sleep for being idle (the screen may). Closing a laptop still puts it to sleep.",
                         mtm,
                     ),
                 ),
@@ -1021,6 +1031,7 @@ impl SettingsWindow {
         set(&c.keep_dates, settings.transfers.preserve_timestamps);
         set(&c.verify, settings.transfers.verify_checksums);
         set(&c.reconnect, settings.transfers.reconnect);
+        set(&c.keep_awake, settings.transfers.keep_awake);
         let conflict = |r: Option<Resolution>| CONFLICT_CHOICES.iter().position(|c| c.1 == r).unwrap_or(0) as isize;
         c.download.selectItemAtIndex(conflict(settings.transfers.download_conflict));
         c.upload.selectItemAtIndex(conflict(settings.transfers.upload_conflict));
@@ -1085,6 +1096,7 @@ impl SettingsWindow {
             s.transfers.preserve_timestamps = on(&c.keep_dates);
             s.transfers.verify_checksums = on(&c.verify);
             s.transfers.reconnect = on(&c.reconnect);
+            s.transfers.keep_awake = on(&c.keep_awake);
             s.transfers.download_conflict = CONFLICT_CHOICES.get(index(&c.download)).and_then(|c| c.1);
             s.transfers.upload_conflict = CONFLICT_CHOICES.get(index(&c.upload)).and_then(|c| c.1);
             s.transfers.ask_before_upload_on_save = on(&c.ask_upload);

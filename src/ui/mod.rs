@@ -1879,6 +1879,7 @@ fn apply_transfer_settings(app: &App) {
     let transfers = &app.settings.borrow().transfers;
     ops::set_speed_limits(transfers.upload_limit_kbps * 1024, transfers.download_limit_kbps * 1024);
     ops::set_reliability(transfers.verify_checksums, transfers.reconnect);
+    crate::awake::set_enabled(transfers.keep_awake);
 }
 
 /// Applies the appearance again (after a theme file changed).
@@ -5765,6 +5766,74 @@ fn disconnect(key: &str) {
     }
 }
 
+/// The sidebar's eject button on a volume: a network share is unmounted, a
+/// disk (or disk image) ejected, as in Finder. Panes showing it go to the
+/// home folder first; a share forkz mounted itself is disconnected as
+/// usual. If macOS refuses (the volume is in use), it says why.
+pub fn eject_volume(path: &Path, network: bool) {
+    let Some(app) = app() else { return };
+    let key = format!("mount:{}", path.display());
+    if app.connections.borrow().iter().any(|(_, fs)| fs.key() == key) {
+        disconnect(&key);
+        return;
+    }
+    for pane in &app.panes {
+        pane.leave_folder(path);
+    }
+    let name = title_of(path);
+    let path = path.to_path_buf();
+    std::thread::spawn(move || {
+        let verb = if network { "unmount" } else { "eject" };
+        let result = std::process::Command::new("/usr/sbin/diskutil").arg(verb).arg(&path).output();
+        // Refused: unmounting says which process holds it ("dissented by
+        // PID 123 (/Applications/App.app/...)"); ejecting does not.
+        let holder = match &result {
+            Ok(output) if !output.status.success() => {
+                std::process::Command::new("/usr/sbin/diskutil").arg("unmount").arg(&path).output().ok().and_then(|o| {
+                    let text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+                    dissenter(&text)
+                })
+            }
+            _ => None,
+        };
+        DispatchQueue::main().exec_async(move || match result {
+            Ok(output) if output.status.success() => {
+                let done = if network { "Disconnected" } else { "Ejected" };
+                oplog::record(oplog::Kind::Connection, format!("{done} \u{201c}{name}\u{201d}"), "");
+            }
+            Ok(output) => {
+                let mut reason = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                if reason.is_empty() {
+                    reason = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                }
+                oplog::record(oplog::Kind::Problem, format!("Could not eject \u{201c}{name}\u{201d}"), reason.clone());
+                let why = match &holder {
+                    Some((app, pid)) => format!(
+                        "It is in use by {app} (process {pid}). Quit it, or close what it has open there, then try again."
+                    ),
+                    None => format!("It may be in use (an open file, or a terminal in it).\n\n{reason}"),
+                };
+                dialogs::show_error(format!("\u{201c}{name}\u{201d} could not be ejected."), why);
+            }
+            Err(e) => dialogs::show_error(format!("\u{201c}{name}\u{201d} could not be ejected."), e.to_string()),
+        });
+    });
+}
+
+/// The process that keeps a volume from unmounting, from diskutil's
+/// "dissented by PID 123 (/Applications/Preview.app/Contents/MacOS/Preview)":
+/// its name (the app's, for an app) and number.
+fn dissenter(text: &str) -> Option<(String, u32)> {
+    let rest = text.split_once("dissented by PID ")?.1;
+    let (pid, rest) = rest.split_once(' ')?;
+    let path = rest.trim_start().strip_prefix('(')?.split_once(')')?.0;
+    let name = match path.split_once(".app/") {
+        Some((app, _)) => app.rsplit('/').next().unwrap_or(app).to_string(),
+        None => path.rsplit('/').next().unwrap_or(path).to_string(),
+    };
+    Some((name, pid.parse().ok()?))
+}
+
 /// Imports sites, passwords, trusted host keys, and settings from FileZilla.
 fn import_filezilla() {
     let Some(app) = app() else { return };
@@ -5985,6 +6054,19 @@ fn folder_changed(paths: &[PathBuf]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_what_holds_a_volume() {
+        assert_eq!(
+            dissenter("Volume X on disk4s1 failed to unmount: dissented by PID 64913 (/bin/sleep)\nDissenter parent"),
+            Some(("sleep".into(), 64913))
+        );
+        assert_eq!(
+            dissenter("failed to unmount: dissented by PID 812 (/Applications/Preview.app/Contents/MacOS/Preview)"),
+            Some(("Preview".into(), 812))
+        );
+        assert_eq!(dissenter("Unmount of disk11 failed: at least one volume could not be unmounted"), None);
+    }
 
     #[test]
     fn reads_times() {
