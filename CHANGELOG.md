@@ -7,6 +7,10 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+### Fixed
+
+- Moving items to another folder on the same volume renames them again, as Finder does, instead of copying and deleting. On network shares and other volumes that cannot clone files, such moves took as long as a copy.
+
 ## [0.33.0] - 2026-12-12
 
 ### Added

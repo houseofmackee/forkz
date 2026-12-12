@@ -707,7 +707,9 @@ impl Runner<'_> {
         if !self.src.renames_folders() && self.src.stat(source).is_ok_and(|e| e.kind == EntryKind::Folder) {
             return false;
         }
-        !self.both_local || super::device_of(source) == super::device_of(destination)
+        // The destination usually does not exist yet: its folder's volume.
+        let volume = destination.ancestors().find_map(super::device_of);
+        !self.both_local || (super::device_of(source).is_some() && super::device_of(source) == volume)
     }
 
     fn transfer_all(&mut self, job: &Job) -> Result<(), Stopped> {
@@ -2036,6 +2038,24 @@ mod tests {
         let outcome = run(&in_place, &mut observer, CancelToken::default());
         assert_eq!(outcome.skipped, 1);
         assert!(root.join("dst/a.txt").exists());
+    }
+
+    /// A move on one volume renames (the file stays the same file), never
+    /// copies and deletes: on a network share a copy would take long.
+    #[test]
+    fn moves_on_one_volume_rename() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        tree(root);
+        let inode = |p: &Path| std::fs::metadata(p).unwrap().ino();
+        let file = inode(&root.join("src/a.txt"));
+        let folder = inode(&root.join("src/folder"));
+        let mut observer = Scripted::new(Resolution::Skip);
+        let outcome = run(&job(JobKind::Move, root, &["folder", "a.txt"]), &mut observer, CancelToken::default());
+        assert_eq!(outcome.created.len(), 2);
+        assert_eq!(inode(&root.join("dst/a.txt")), file, "renamed, not copied");
+        assert_eq!(inode(&root.join("dst/folder")), folder, "renamed, not copied");
     }
 
     #[test]
