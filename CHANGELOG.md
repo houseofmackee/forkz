@@ -7,6 +7,8 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-12
+
 ### Fixed
 
 - Moving items to another folder on the same volume renames them again, as Finder does, instead of copying and deleting. On network shares and other volumes that cannot clone files, such moves took as long as a copy.
@@ -625,7 +627,8 @@ the GitHub release and Sparkle's update window show.
 - Drag and drop between panes and with Finder; Copy and Paste of files.
 - Quick Look, hidden files toggle, live folder updates, and keyboard shortcuts for every command.
 
-[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.33.1...HEAD
+[0.33.1]: https://github.com/houseofmackee/forkz/compare/v0.33.0...v0.33.1
 [0.33.0]: https://github.com/houseofmackee/forkz/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/houseofmackee/forkz/compare/v0.31.3...v0.32.0
 [0.31.3]: https://github.com/houseofmackee/forkz/compare/v0.31.2...v0.31.3
