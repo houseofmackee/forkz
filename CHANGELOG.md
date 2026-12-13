@@ -7,6 +7,8 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-13
+
 ### Changed
 
 - `forkz mcp` closes server connections after two minutes without use (they open again when needed). Each AI session runs its own, and servers limit how many logins stay open.
@@ -668,7 +670,8 @@ the GitHub release and Sparkle's update window show.
 - Drag and drop between panes and with Finder; Copy and Paste of files.
 - Quick Look, hidden files toggle, live folder updates, and keyboard shortcuts for every command.
 
-[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.36.1...HEAD
+[0.36.1]: https://github.com/houseofmackee/forkz/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/houseofmackee/forkz/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/houseofmackee/forkz/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/houseofmackee/forkz/compare/v0.33.1...v0.34.0
