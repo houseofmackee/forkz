@@ -188,6 +188,12 @@ pub trait Prompter: Send + Sync {
     fn host_key(&self, host: &str, port: u16, key_type: &str, fingerprint: &str, status: Status) -> bool;
     /// A password or passphrase; None if cancelled.
     fn secret(&self, message: &str, informative: &str) -> Option<String>;
+    /// Someone can answer (false for the command line's quiet mode and
+    /// AI tools): then a refusal is reported as what happened, not as
+    /// "Cancelled".
+    fn can_ask(&self) -> bool {
+        true
+    }
 }
 
 struct Conn {
@@ -385,6 +391,13 @@ fn verify_host(session: &Session, params: &ConnectParams, prompter: Option<&dyn 
         .unwrap_or_default();
     let key_type = known_hosts::key_type_of(&key).unwrap_or_else(|| "unknown".into());
     if !prompter.host_key(&params.host, params.port, &key_type, &fingerprint, status) {
+        if !prompter.can_ask() {
+            let what = if status == Status::Changed { "has changed" } else { "is not trusted yet" };
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("The host key of {} {what}. Connect once in the forkz app to check and trust it.", params.host),
+            ));
+        }
         // The user said no: nothing to report.
         return Err(cancelled());
     }
@@ -431,6 +444,12 @@ fn authenticate(
                 let informative = if attempt == 0 { "" } else { "The passphrase was not accepted." };
                 match prompter.secret(&message, informative) {
                     Some(passphrase) => *secret = Some(passphrase),
+                    None if !prompter.can_ask() => {
+                        return Err(denied(
+                            &params.host,
+                            &format!("The key {} needs its passphrase, which is not saved.", key.display()),
+                        ));
+                    }
                     None => return Err(cancelled()),
                 }
             }
@@ -478,6 +497,14 @@ fn authenticate(
                 let informative = if secret.is_some() { "The password was not accepted." } else { "" };
                 match prompter.secret(&message, informative) {
                     Some(password) => *secret = Some(password),
+                    None if !prompter.can_ask() => {
+                        let detail = if secret.is_some() {
+                            "The saved password was not accepted (or the server is refusing logins for a while)."
+                        } else {
+                            "No password is saved for this site."
+                        };
+                        return Err(denied(&params.host, detail));
+                    }
                     None => return Err(cancelled()),
                 }
             }

@@ -7,6 +7,14 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+### Changed
+
+- `forkz mcp` closes server connections after two minutes without use (they open again when needed). Each AI session runs its own, and servers limit how many logins stay open.
+
+### Fixed
+
+- Without a window (`forkz mcp`, and the command line with no terminal), a refused password, a missing passphrase, or a host key that is not trusted was reported as "Cancelled". The error now says which, and what to do.
+
 ## [0.36.0] - 2026-12-12
 
 ### Added

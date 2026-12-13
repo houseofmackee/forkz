@@ -214,6 +214,8 @@ pub(crate) struct Cli {
     pub(crate) settings: Settings,
     /// Open connections, by site id.
     connections: HashMap<String, FsRef>,
+    /// When each connection was last used (`forkz mcp` closes idle ones).
+    last_used: HashMap<String, Instant>,
     /// The password from standard input, for the first site that needs one.
     password: Mutex<Option<String>>,
     /// What the last sync did, in a few words (for the synclet's record).
@@ -243,11 +245,28 @@ impl Cli {
             sites: SiteStore::load(),
             settings,
             connections: HashMap::new(),
+            last_used: HashMap::new(),
             password: Mutex::new(password),
             summary: String::new(),
             quiet: false,
             said: Vec::new(),
         })
+    }
+
+    /// Closes the connections not used for `idle` (servers limit how many
+    /// stay open, and each AI session has its own `forkz mcp`). Returns how
+    /// many were closed. A closed one opens again when next needed.
+    pub(crate) fn close_idle(&mut self, idle: Duration) -> usize {
+        let stale: Vec<String> =
+            self.last_used.iter().filter(|(_, used)| used.elapsed() >= idle).map(|(id, _)| id.clone()).collect();
+        let mut closed = 0;
+        for id in stale {
+            self.last_used.remove(&id);
+            if self.connections.remove(&id).is_some() {
+                closed += 1;
+            }
+        }
+        closed
     }
 
     /// For `forkz mcp`: quiet, and never asking.
@@ -261,6 +280,7 @@ impl Cli {
             sites: SiteStore::load(),
             settings,
             connections: HashMap::new(),
+            last_used: HashMap::new(),
             password: Mutex::new(None),
             summary: String::new(),
             quiet: true,
@@ -292,6 +312,7 @@ impl Cli {
             Place::Local(path) => return Ok((vfs::local(), path.clone())),
             Place::Remote(site, path) => (site, path),
         };
+        self.last_used.insert(site.id.clone(), Instant::now());
         let fs = match self.connections.get(&site.id) {
             Some(fs) => fs.clone(),
             None => {
@@ -686,6 +707,10 @@ impl vfs::sftp::Prompter for NeverAsk {
     fn secret(&self, _message: &str, _informative: &str) -> Option<String> {
         None
     }
+
+    fn can_ask(&self) -> bool {
+        false
+    }
 }
 
 impl vfs::aws::SignIn for NeverAsk {
@@ -817,6 +842,7 @@ mod tests {
             sites: SiteStore::default(),
             settings: Settings::default(),
             connections: HashMap::new(),
+            last_used: HashMap::new(),
             password: Mutex::new(None),
             summary: String::new(),
             quiet: false,
@@ -854,5 +880,16 @@ mod tests {
         assert_eq!(cli.sync(&sync), Ok(true));
         assert_eq!(std::fs::read_to_string(mirror.join("sub/b.txt")).unwrap(), "b");
         assert!(!mirror.join("old.txt").exists(), "--delete");
+    }
+
+    #[test]
+    fn closes_idle_connections() {
+        let mut cli = Cli::for_tools();
+        cli.connections.insert("old".into(), vfs::local());
+        cli.last_used.insert("old".into(), Instant::now() - Duration::from_secs(300));
+        cli.connections.insert("busy".into(), vfs::local());
+        cli.last_used.insert("busy".into(), Instant::now());
+        assert_eq!(cli.close_idle(Duration::from_secs(120)), 1);
+        assert!(cli.connections.contains_key("busy") && !cli.connections.contains_key("old"));
     }
 }
