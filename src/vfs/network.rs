@@ -99,8 +99,27 @@ fn address(scheme: &str, host: &str, port: u16) -> String {
     if port == usual { format!("{scheme}://{host}") } else { format!("{scheme}://{host}:{port}") }
 }
 
-/// The servers announced now: name to address.
+/// The file servers announced now that can be mounted (SMB, AFP): name
+/// and address, by name.
+pub fn mountable_servers() -> Vec<(String, String)> {
+    let mut found: Vec<_> =
+        discover_all().into_iter().filter(|(_, a)| a.starts_with("smb://") || a.starts_with("afp://")).collect();
+    found.sort_by_key(|(name, _)| name.to_lowercase());
+    found
+}
+
+/// The servers announced now: name to address (the preferred kind of a
+/// name that several kinds announce).
 fn discover() -> HashMap<String, String> {
+    let mut found = HashMap::new();
+    for (name, address) in discover_all() {
+        found.entry(name).or_insert(address);
+    }
+    found
+}
+
+/// Every server announced now, once per name and kind, preferred kinds first.
+fn discover_all() -> Vec<(String, String)> {
     // Every type at once, then every server found at once.
     let browsing: Vec<_> = SERVICES
         .iter()
@@ -119,8 +138,8 @@ fn discover() -> HashMap<String, String> {
     let mut chosen: Vec<(String, String, String)> = Vec::new();
     for found in browsing.into_iter().filter_map(|t| t.join().ok()) {
         for (name, service, scheme) in found {
-            // The first (preferred) kind of each server.
-            if !chosen.iter().any(|(n, _, _)| *n == name) {
+            // A name once per kind: the same name can be two servers.
+            if !chosen.iter().any(|(n, _, sch)| *n == name && *sch == scheme) {
                 chosen.push((name, service, scheme));
             }
         }
