@@ -37,6 +37,16 @@ pub struct Volume {
 /// by mount point. Empty folders left in /Volumes are not mounts and are
 /// left out.
 pub fn browsable_volumes() -> Vec<Volume> {
+    mounts().into_iter().filter(|v| v.path.parent() == Some(std::path::Path::new("/Volumes"))).collect()
+}
+
+/// Every network share mounted anywhere (not marked "don't browse").
+pub fn network_mounts() -> Vec<Volume> {
+    mounts().into_iter().filter(|v| v.network).collect()
+}
+
+/// The mounts not marked "don't browse", wherever they are.
+fn mounts() -> Vec<Volume> {
     let mut mounts: *mut libc::statfs = std::ptr::null_mut();
     let count = unsafe { libc::getmntinfo(&mut mounts, libc::MNT_NOWAIT) };
     if count <= 0 || mounts.is_null() {
@@ -53,7 +63,6 @@ pub fn browsable_volumes() -> Vec<Volume> {
             network: m.f_flags & libc::MNT_LOCAL as u32 == 0,
             source: text(&m.f_mntfromname),
         })
-        .filter(|v| v.path.parent() == Some(std::path::Path::new("/Volumes")))
         .collect()
 }
 pub mod view;

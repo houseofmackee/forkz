@@ -41,6 +41,12 @@ enum Row {
         /// Where its shares are mounted (also when they are hidden).
         paths: Vec<PathBuf>,
     },
+    /// A server found on the network with nothing mounted: clicking it
+    /// connects (mounts a share).
+    Found {
+        name: String,
+        address: String,
+    },
     Site {
         id: String,
         title: String,
@@ -352,6 +358,11 @@ define_class!(
                 Some(Row::RemoteFavorite { site_id, path, .. }) => super::open_remote_favorite(&site_id, &path),
                 Some(Row::Tag { name, .. }) => super::show_tag(name),
                 Some(Row::Network) => super::open_network(),
+                Some(Row::Found { address, .. }) => {
+                    // Mounting asks for a sign-in; the row does not stay selected.
+                    self.deselect_soon();
+                    dispatch2::DispatchQueue::main().exec_async(move || super::connect_address(&address));
+                }
                 Some(Row::Server { host, .. }) => {
                     // Shows or hides its shares; the row does not stay selected.
                     dispatch2::DispatchQueue::main().exec_async(move || super::toggle_server_shares(&host));
@@ -586,6 +597,11 @@ impl Sidebar {
                 self.add_eject(&view, index, zoom, sel!(ejectServer:), "Disconnect all");
                 view
             }
+            Row::Found { name, address } => {
+                let icon = symbol("server.rack", name).unwrap_or_else(super::util::folder_icon);
+                let tip = format!("{name}: not connected (click to connect to {address})");
+                cell(self.mtm(), name, &icon, Some(objc2_app_kit::NSColor::secondaryLabelColor()), Some(&tip), zoom)
+            }
             Row::Site { title, detail, connected, .. } | Row::RemoteFavorite { title, detail, connected, .. } => {
                 let icon = symbol("server.rack", title).unwrap_or_else(super::util::folder_icon);
                 // Connected: a green icon and an eject button.
@@ -719,7 +735,7 @@ impl Sidebar {
         saved: Saved,
         current: Current,
     ) {
-        let Saved { synclets, presets, smart_folders, order, collapsed } = saved;
+        let Saved { synclets, presets, smart_folders, order, collapsed, discovered } = saved;
         let mut rows = vec![Row::Header("Favorites")];
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
         let standard = [
@@ -774,7 +790,13 @@ impl Sidebar {
                 indent: false,
             });
         }
-        rows.extend(group_volumes(volumes(), collapsed));
+        let volumes = volumes();
+        let mut mounted = mounted_hosts(&crate::fs::network_mounts());
+        mounted.extend(local_hosts());
+        rows.extend(group_volumes(volumes, collapsed));
+        rows.extend(
+            unmounted_servers(discovered, &mounted).into_iter().map(|(name, address)| Row::Found { name, address }),
+        );
         rows.push(Row::Network);
         rows.push(Row::Header("Sites"));
         for site in sites {
@@ -926,6 +948,8 @@ pub struct Saved<'a> {
     pub order: &'a std::collections::BTreeMap<String, Vec<String>>,
     /// Servers (lower case) whose shares are hidden under them.
     pub collapsed: &'a [String],
+    /// Servers found on the network (name, address), mounted or not.
+    pub discovered: &'a [(String, String)],
 }
 
 /// The pasteboard type of a sidebar row being dragged (its row number).
@@ -942,6 +966,7 @@ fn key(row: &Row) -> String {
         Row::Header(title) => format!("header:{title}"),
         Row::Place { path, .. } => format!("place:{}", path.display()),
         Row::Server { host, .. } => format!("server:{}", host.to_lowercase()),
+        Row::Found { address, .. } => format!("found:{}", server_of(address).unwrap_or_default().to_lowercase()),
         Row::Site { id, .. } => format!("site:{id}"),
         Row::RemoteFavorite { site_id, path, .. } => format!("remote:{site_id}:{}", path.display()),
         Row::SmartFolder { name, .. } => format!("smart:{name}"),
@@ -1209,6 +1234,100 @@ fn server_of(source: &str) -> Option<String> {
     (!host.is_empty() && !host.contains('/')).then(|| host.to_string())
 }
 
+/// The servers (lower case) that have a network volume mounted.
+fn mounted_hosts(volumes: &[crate::fs::Volume]) -> Vec<String> {
+    volumes
+        .iter()
+        .filter(|v| v.network)
+        .filter_map(|v| server_of(&v.source))
+        .map(|h| without_port(&h).to_lowercase())
+        .collect()
+}
+
+/// A server key without the port a web mount keeps in it ("nas:8443",
+/// "[::1]:8081"): the host is mounted whatever the port.
+fn without_port(key: &str) -> &str {
+    match key.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(v6),
+        None if key.matches(':').count() == 1 => key.split(':').next().unwrap_or(key),
+        None => key,
+    }
+}
+
+/// The Bonjour name (LocalHostName plus ".local") from the latest
+/// successful `warm_local_hosts`.
+static LOCAL_NAME: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The exact `gethostname()` value, which may be a router-assigned name.
+fn host_name() -> Option<String> {
+    let mut buffer = [0 as libc::c_char; 256];
+    if unsafe { libc::gethostname(buffer.as_mut_ptr(), buffer.len() - 1) } != 0 {
+        return None;
+    }
+    let name = unsafe { std::ffi::CStr::from_ptr(buffer.as_ptr()) }.to_string_lossy().into_owned();
+    (!name.is_empty()).then_some(name)
+}
+
+/// Looks up the Mac's Bonjour name (runs `scutil`, so not on the main
+/// thread); each look replaces the last good one, so a rename is picked up
+/// and a failed look keeps what was known.
+pub fn warm_local_hosts() {
+    let local = std::process::Command::new("/usr/sbin/scutil")
+        .args(["--get", "LocalHostName"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|n| !n.is_empty());
+    if let Some(local) = local {
+        *LOCAL_NAME.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!("{local}.local"));
+    }
+}
+
+/// This Mac's own names: its host name now, and its Bonjour name once
+/// `warm_local_hosts` has run.
+fn local_hosts() -> Vec<String> {
+    let known = LOCAL_NAME.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    host_name().into_iter().chain(known).collect()
+}
+
+/// A host name as compared: lower case, without a trailing dot, and a
+/// single label without its ".local" ("nas.local" is "nas").
+fn host_key(host: &str) -> String {
+    let host = host.to_lowercase();
+    let host = host.trim_end_matches('.');
+    match host.strip_suffix(".local") {
+        Some(label) if !label.contains('.') => label.to_string(),
+        _ => host.to_string(),
+    }
+}
+
+/// Whether two host names are the same server: equal ignoring case, a
+/// trailing dot, and a single label with ".local" ("nas" and "nas.local",
+/// not "nas.office" and "nas.office.local"); an address only when equal.
+fn same_host(a: &str, b: &str) -> bool {
+    host_key(a) == host_key(b)
+}
+
+/// The discovered servers (name, address) with nothing mounted, by name:
+/// not those whose host is in `mounted` (or is this Mac), nor a second of
+/// the same host.
+fn unmounted_servers(found: &[(String, String)], mounted: &[String]) -> Vec<(String, String)> {
+    let mut shown: Vec<(String, String)> = Vec::new();
+    let mut hosts: Vec<String> = Vec::new();
+    let mut sorted: Vec<&(String, String)> = found.iter().collect();
+    sorted.sort_by_key(|(name, _)| name.to_lowercase());
+    for (name, address) in sorted {
+        let Some(host) = server_of(address) else { continue };
+        let is_mounted = mounted.iter().chain(&hosts).any(|m| same_host(m, &host));
+        if !is_mounted {
+            hosts.push(host);
+            shown.push((name.clone(), address.clone()));
+        }
+    }
+    shown
+}
+
 /// Volumes as sidebar rows: network shares of a server that has several
 /// mounted are listed under a row for the server (unless it is in
 /// `collapsed`, in lower case); one share alone, and disks, stay as they
@@ -1337,6 +1456,7 @@ mod tests {
             .map(|r| match r {
                 Row::Place { title, indent, .. } => format!("{}{title}", if *indent { "  " } else { "" }),
                 Row::Server { host, expanded, .. } => format!("[{host}]{}", if *expanded { "" } else { "-" }),
+                Row::Found { name, .. } => format!("~{name}"),
                 _ => "?".into(),
             })
             .collect()
@@ -1562,6 +1682,99 @@ mod tests {
             k,
             ["place:/", "server:nas", "place:/Volumes/B", "place:/Volumes/A", "place:/Volumes/32GB", "network"]
         );
+    }
+
+    fn found(name: &str, host: &str) -> (String, String) {
+        (name.into(), format!("smb://{host}"))
+    }
+
+    #[test]
+    fn unmounted_servers_skip_mounted_hosts_and_repeats() {
+        let all = [
+            found("rock", "rock.local"),
+            found("Pine", "pine.local"),
+            found("Office NAS", "office-nas.local"),
+            found("Office NAS 2", "office-nas.local"),
+        ];
+        let names = |mounted: &[&str]| {
+            let mounted: Vec<String> = mounted.iter().map(|m| m.to_string()).collect();
+            unmounted_servers(&all, &mounted).into_iter().map(|(n, _)| n).collect::<Vec<_>>()
+        };
+        // By name, one per host.
+        assert_eq!(names(&[]), ["Office NAS", "Pine", "rock"]);
+        // Mounted under a short name, the full name, or another case.
+        assert_eq!(names(&["pine"]), ["Office NAS", "rock"]);
+        assert_eq!(names(&["Rock.local", "office-nas.local"]), ["Pine"]);
+        // An address is only itself.
+        assert_eq!(names(&["192.0.2.10"]), ["Office NAS", "Pine", "rock"]);
+        assert!(same_host("192.168.1.1", "192.168.1.1"));
+        assert!(!same_host("192.168.1.1", "192.168.1.2"));
+    }
+
+    #[test]
+    fn hosts_match_exactly_apart_from_case_dot_and_local() {
+        assert!(same_host("NAS.local.", "nas"));
+        assert!(same_host("nas", "nas.local"));
+        assert!(!same_host("nas.office", "nas.office.local"));
+        assert!(same_host("nas.office.local", "NAS.office.local."));
+        assert!(!same_host("nas.corp.example", "nas.local"));
+        assert!(!same_host("files.corp.example.com", "files.local"));
+        assert!(same_host("nas.corp.example", "NAS.corp.example."));
+        assert!(!same_host("fe80::1", "fe80::2"));
+    }
+
+    #[test]
+    fn a_display_name_never_hides_another_server() {
+        // backup.local is mounted; files.local is advertised as "Backup".
+        let all = [found("Backup", "files.local")];
+        assert_eq!(unmounted_servers(&all, &["backup.local".to_string()]).len(), 1);
+    }
+
+    #[test]
+    fn this_macs_own_names_are_skipped_as_if_mounted() {
+        let all = [found("Sams Mac", "Sams-MacBook.local"), found("nas", "nas.local")];
+        let skip = vec!["sams-macbook".to_string()];
+        let names: Vec<_> = unmounted_servers(&all, &skip).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["nas"]);
+    }
+
+    #[test]
+    fn a_dotted_host_name_does_not_hide_its_first_label_but_the_bonjour_name_does() {
+        let all = [found("Studio", "studio.local"), found("Edit Bay", "edit-bay.local")];
+        let skip = vec!["studio.corp.example".to_string(), "edit-bay.local".to_string()];
+        let names: Vec<_> = unmounted_servers(&all, &skip).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["Studio"]);
+    }
+
+    #[test]
+    fn mounted_hosts_come_from_network_volumes_anywhere() {
+        let at = |path: &str, network: bool, source: &str| crate::fs::Volume {
+            path: PathBuf::from(path),
+            network,
+            source: source.into(),
+        };
+        let vols = [
+            at("/Volumes/A", true, "//user@NAS.local./A"),
+            at("/mnt/nas", true, "//user@other/B"),
+            at("/Volumes/32GB", false, "/dev/disk4s1"),
+        ];
+        assert_eq!(mounted_hosts(&vols), ["nas.local", "other"]);
+        let web = [
+            at("/Volumes/W", true, "https://nas.local:8443/dav"),
+            at("/Volumes/X", true, "http://[fd00::10]:8081/dav"),
+        ];
+        assert_eq!(mounted_hosts(&web), ["nas.local", "fd00::10"]);
+    }
+
+    #[test]
+    fn found_rows_have_their_own_key_and_keep_a_saved_order() {
+        let row = |n: &str, h: &str| {
+            let (name, address) = found(n, h);
+            Row::Found { name, address }
+        };
+        assert_eq!(key(&row("Pine", "Pine.local.")), "found:pine.local");
+        let rows = vec![row("a", "a.local"), row("b", "b.local"), Row::Network];
+        assert_eq!(arranged(rows, &["network", "found:b.local", "found:a.local"]), ["?", "~b", "~a"]);
     }
 
     #[test]
