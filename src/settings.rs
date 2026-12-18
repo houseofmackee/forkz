@@ -58,6 +58,8 @@ pub struct Settings {
     pub tools: Vec<CustomTool>,
     /// The sidebar's items in the order dragged into, by section title.
     pub sidebar_order: std::collections::BTreeMap<String, Vec<String>>,
+    /// Servers (lower case) whose network shares are hidden in the sidebar.
+    pub sidebar_collapsed: Vec<String>,
     /// The drop stack's files (where they are).
     pub drop_stack: Vec<PathBuf>,
     /// Tags set with Tags…, the latest first (suggested when typing).
@@ -552,6 +554,7 @@ impl Default for Settings {
             recent_folders: Vec::new(),
             tools: example_tools(),
             sidebar_order: std::collections::BTreeMap::new(),
+            sidebar_collapsed: Vec::new(),
             drop_stack: Vec::new(),
             recent_tags: Vec::new(),
             folder_views: Vec::new(),
