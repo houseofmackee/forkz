@@ -7,6 +7,10 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+### Fixed
+
+- After moving, deleting, or copying items, the list jumped back to the top. It now stays where it was scrolled and selects the item that took the place of those that went, as Finder does.
+
 ## [0.36.1] - 2026-12-13
 
 ### Changed

@@ -473,8 +473,10 @@ pub struct PaneIvars {
     header_menu: OnceCell<Retained<NSMenu>>,
     /// The filter field above the list.
     filter: OnceCell<Retained<objc2_app_kit::NSSearchField>>,
-    /// What to select once a remote listing arrives.
-    pending_select: RefCell<Option<Vec<PathBuf>>>,
+    /// What to select once a listing arrives.
+    pending_select: RefCell<Option<Pending>>,
+    /// While reloading: where the list was scrolled when it began.
+    reload_scroll: Cell<Option<f64>>,
     /// The folders of the path bar's items when remote (they have no URLs).
     crumbs: RefCell<Vec<PathBuf>>,
     /// Every tab's state, in order; the active tab's slot is empty (its
@@ -513,6 +515,17 @@ pub struct PaneIvars {
     /// Each tab button's hover area and its close button (shown while the
     /// mouse is over the tab).
     tab_close: RefCell<Vec<(Retained<objc2_app_kit::NSTrackingArea>, Retained<NSButton>)>>,
+}
+
+/// What to select once a folder's listing arrives.
+#[derive(Debug, Clone)]
+enum Pending {
+    /// A folder opened: these items, or the first one when none.
+    Select(Vec<PathBuf>),
+    /// The same folder read again: the selection as it was (paths and
+    /// first row), or what took the place of items that went (moved or
+    /// deleted). The list stays where it was scrolled.
+    Keep(Vec<PathBuf>, NSInteger, f64),
 }
 
 /// The pasteboard type of items dragged from a remote pane (between panes
@@ -1428,6 +1441,7 @@ impl PaneController {
             menu_apps: RefCell::new(Vec::new()),
             context_row: Cell::new(None),
             pending_select: RefCell::new(None),
+            reload_scroll: Cell::new(None),
             header_menu: OnceCell::new(),
             filter: OnceCell::new(),
             crumbs: RefCell::new(Vec::new()),
@@ -1968,7 +1982,7 @@ impl PaneController {
             && self.ivars().state.borrow_mut().show_cached(generation, entries)
         {
             let pending = self.ivars().pending_select.borrow().clone();
-            self.refresh(pending.as_deref());
+            self.refresh_pending(pending);
         }
         let index = self.index();
         std::thread::spawn(move || {
@@ -2024,7 +2038,7 @@ impl PaneController {
             return;
         }
         let pending = self.ivars().pending_select.take();
-        self.refresh(pending.as_deref());
+        self.refresh_pending(pending);
         self.read_metadata();
     }
 
@@ -2083,7 +2097,7 @@ impl PaneController {
         let pending = self.ivars().pending_select.take();
         match previous {
             Some(previous) => self.refresh_from(None, Some(previous)),
-            None => self.refresh(pending.as_deref()),
+            None => self.refresh_pending(pending),
         }
     }
 
@@ -2515,6 +2529,12 @@ impl PaneController {
     }
 
     pub fn select_paths(&self, paths: &[PathBuf]) {
+        self.select_paths_scrolling(paths, true);
+    }
+
+    /// Selects `paths`; `scroll`: and shows the first (a reload keeps the
+    /// list where it is instead).
+    fn select_paths_scrolling(&self, paths: &[PathBuf], scroll: bool) {
         let set = NSMutableIndexSet::new();
         let mut first = None;
         {
@@ -2527,7 +2547,7 @@ impl PaneController {
             }
         }
         self.table().selectRowIndexes_byExtendingSelection(&set, false);
-        if let Some(row) = first {
+        if let Some(row) = first.filter(|_| scroll) {
             self.table().scrollRowToVisible(row as NSInteger);
         }
     }
@@ -2536,6 +2556,51 @@ impl PaneController {
     /// the selection if None).
     fn refresh(&self, select: Option<&[PathBuf]>) {
         self.refresh_from(select, None);
+    }
+
+    /// How far down the list is scrolled.
+    fn scrolled(&self) -> f64 {
+        self.table().enclosingScrollView().map_or(0.0, |scroll| scroll.contentView().bounds().origin.y)
+    }
+
+    /// Scrolls back to where the list was (as far as it still goes), then
+    /// shows the selection if that left it out of view.
+    fn restore_scroll(&self, y: f64) {
+        let table = self.table();
+        let Some(scroll) = table.enclosingScrollView() else { return };
+        let clip = scroll.contentView();
+        let visible = clip.bounds().size.height;
+        // Not past the end of a list that got shorter. (The top can be
+        // above 0, where the column titles overlap the list: that is kept.)
+        let most = table.frame().size.height - visible;
+        let mut origin = clip.bounds().origin;
+        origin.y = if y > 0.0 { y.min(most.max(0.0)) } else { y };
+        clip.scrollToPoint(origin);
+        scroll.reflectScrolledClipView(&clip);
+        // The selection, if that left it wholly out of view (the item that
+        // took the place of moved ones can be far from where it was).
+        let row = self.first_selected_row();
+        if row >= 0 {
+            // What the clip view shows now (the table's visible rectangle
+            // catches up only at the next layout).
+            let shown = table.rowsInRect(clip.bounds());
+            let row = row as usize;
+            if row < shown.location || row >= shown.location + shown.length {
+                table.scrollRowToVisible(row as NSInteger);
+            }
+        }
+    }
+
+    /// Updates the list once a listing is there, selecting what was asked.
+    fn refresh_pending(&self, pending: Option<Pending>) {
+        match pending {
+            Some(Pending::Select(paths)) => self.refresh(Some(&paths)),
+            Some(Pending::Keep(paths, row, scrolled)) => {
+                self.refresh_from(None, Some((paths, row)));
+                self.restore_scroll(scrolled);
+            }
+            None => self.refresh(None),
+        }
     }
 
     /// The first selected row (selectedRow is the last one), or -1.
@@ -2575,11 +2640,13 @@ impl PaneController {
                 self.table().scrollRowToVisible(0);
             }
             None => {
-                self.select_paths(&keep);
+                self.select_paths_scrolling(&keep, false);
                 // The selected items are gone (moved or deleted): select
-                // what took their place, like Finder.
+                // what took their place, like Finder (the list stays where
+                // it was scrolled).
                 let count = self.ivars().state.borrow().rows().len() as NSInteger;
-                if !keep.is_empty() && self.table().selectedRow() < 0 && first_row >= 0 && count > 0 {
+                let loading = self.ivars().state.borrow().loading;
+                if !keep.is_empty() && !loading && self.table().selectedRow() < 0 && first_row >= 0 && count > 0 {
                     let row = first_row.min(count - 1) as usize;
                     self.table().selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(row), false);
                 }
@@ -2588,8 +2655,8 @@ impl PaneController {
         if self.ivars().state.borrow().loading {
             // Select once the listing is there.
             let wanted = match select {
-                Some(paths) => paths.to_vec(),
-                None => keep,
+                Some(paths) => Pending::Select(paths.to_vec()),
+                None => Pending::Keep(keep, first_row, self.ivars().reload_scroll.get().unwrap_or(self.scrolled())),
             };
             *self.ivars().pending_select.borrow_mut() = Some(wanted);
         }
@@ -3163,10 +3230,16 @@ impl PaneController {
         // The selection by path, before the listing changes under it (its
         // rows would then be other items).
         let previous = (self.selected_paths(), self.first_selected_row());
+        // Where the list is scrolled: it stays there (refreshing would
+        // scroll to the selection).
+        let scrolled = self.scrolled();
+        self.ivars().reload_scroll.set(Some(scrolled));
         // Changed: its last listing would show the old contents.
         super::listing_cache::forget(&self.fs(), &self.location());
         self.ivars().state.borrow_mut().load();
         self.refresh_from(None, Some(previous));
+        self.restore_scroll(scrolled);
+        self.ivars().reload_scroll.set(None);
         self.start_loading();
     }
 
