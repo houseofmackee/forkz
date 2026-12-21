@@ -7,6 +7,8 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+## [0.36.2] - 2026-12-21
+
 ### Fixed
 
 - After moving, deleting, or copying items, the list jumped back to the top. It now stays where it was scrolled and selects the item that took the place of those that went, as Finder does.
@@ -674,7 +676,8 @@ the GitHub release and Sparkle's update window show.
 - Drag and drop between panes and with Finder; Copy and Paste of files.
 - Quick Look, hidden files toggle, live folder updates, and keyboard shortcuts for every command.
 
-[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.36.1...HEAD
+[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.36.2...HEAD
+[0.36.2]: https://github.com/houseofmackee/forkz/compare/v0.36.1...v0.36.2
 [0.36.1]: https://github.com/houseofmackee/forkz/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/houseofmackee/forkz/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/houseofmackee/forkz/compare/v0.34.0...v0.35.0
