@@ -196,6 +196,21 @@ pub struct Outcome {
     pub no_trash: Vec<PathBuf>,
 }
 
+impl Outcome {
+    /// The sources a job of this kind took away, so lists can drop them
+    /// before they are read again. None for a move that skipped or failed
+    /// something: a merged folder may still be there.
+    pub fn gone(&self, kind: JobKind) -> Vec<PathBuf> {
+        match kind {
+            JobKind::Trash | JobKind::Delete => self.created.clone(),
+            JobKind::Move if self.skipped == 0 && self.failed.is_empty() => {
+                self.placed.iter().map(|(source, _)| source.clone()).collect()
+            }
+            JobKind::Move | JobKind::Copy => Vec::new(),
+        }
+    }
+}
+
 /// Cancels (or pauses) a running job from another thread.
 #[derive(Debug, Clone, Default)]
 pub struct CancelToken {
@@ -1722,6 +1737,19 @@ mod tests {
         let remote: FsRef = Arc::new(flaky.clone());
         let sources = names.iter().map(|n| root.join("src").join(n)).collect();
         Job::between(JobKind::Copy, vfs::local(), sources, remote, root.join("dst"))
+    }
+
+    #[test]
+    fn only_items_that_went_are_gone() {
+        let paths = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let moved = Outcome { placed: vec![("/a/x".into(), "/b/x".into())], ..Outcome::default() };
+        assert_eq!(moved.gone(JobKind::Move), paths(&["/a/x"]));
+        assert!(moved.gone(JobKind::Copy).is_empty(), "a copy takes nothing away");
+        let skipped = Outcome { skipped: 1, ..moved };
+        assert!(skipped.gone(JobKind::Move).is_empty());
+        let trashed = Outcome { created: paths(&["/a/y"]), no_trash: paths(&["/a/z"]), ..Outcome::default() };
+        assert_eq!(trashed.gone(JobKind::Trash), paths(&["/a/y"]));
+        assert_eq!(trashed.gone(JobKind::Delete), paths(&["/a/y"]));
     }
 
     #[test]

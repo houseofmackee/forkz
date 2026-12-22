@@ -359,6 +359,20 @@ impl PaneState {
         true
     }
 
+    /// Takes items that were moved or deleted out of the list, without
+    /// reading the folder (which may take a while). False if it listed
+    /// none of them.
+    pub fn remove_items(&mut self, gone: &[PathBuf]) -> bool {
+        let gone: std::collections::HashSet<&PathBuf> = gone.iter().collect();
+        let before = self.all.len();
+        self.all.retain(|e| !gone.contains(&e.path));
+        if self.all.len() == before {
+            return false;
+        }
+        self.filter();
+        true
+    }
+
     pub fn location(&self) -> &Path {
         &self.location
     }
@@ -1157,5 +1171,22 @@ mod tests {
         assert_eq!(key(GroupBy::Extension, &entry(".zshrc", false, None)), "No Extension");
         assert_eq!(key(GroupBy::Extension, &entry("Photos", true, None)), "Folders");
         assert_eq!(key(GroupBy::Owner, &entry("a", false, Some("root"))), "root");
+    }
+
+    /// Moved and deleted items leave the list before the folder is read
+    /// again, and the rest stay.
+    #[test]
+    fn removes_items_without_reading_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let mut pane = PaneState::new(vfs::local(), dir.path().to_path_buf(), Sort::default(), false);
+        assert!(!pane.remove_items(&[dir.path().join("elsewhere")]), "nothing of it listed");
+        assert!(pane.remove_items(&[dir.path().join("a"), dir.path().join("c"), dir.path().join("elsewhere")]));
+        let names: Vec<&str> = pane.entries().iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["b"]);
+        assert_eq!(pane.all_entries().len(), 1);
+        assert_eq!(pane.rows().len(), 2, "\"..\" and the item left");
     }
 }
