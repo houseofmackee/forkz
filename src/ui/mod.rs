@@ -547,6 +547,7 @@ const TOOLBAR: &[Command] = &[
     Command::Forward,
     Command::CopyToOther,
     Command::MoveToOther,
+    Command::SyncFolders,
     Command::Trash,
     Command::NewFolder,
     Command::QuickLook,
@@ -586,6 +587,7 @@ const NEW_TOOLBAR_ITEMS: &[(u32, &[NewItem])] = &[
     ),
     (2, &[(Command::ToggleSidebar, Place::At(0))]),
     (3, &[(Command::RefreshAll, Place::After(Command::Forward))]),
+    (4, &[(Command::SyncFolders, Place::After(Command::RefreshAll))]),
 ];
 
 fn toolbar_id(command: Command) -> String {
@@ -604,6 +606,7 @@ fn toolbar_identifiers(default: bool) -> Retained<NSArray<NSString>> {
             id(Command::Back),
             id(Command::Forward),
             id(Command::RefreshAll),
+            id(Command::SyncFolders),
             space.clone(),
             id(Command::CopyToOther),
             id(Command::MoveToOther),
@@ -6153,6 +6156,20 @@ fn folder_changed(paths: &[PathBuf]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sync_button_sits_between_refresh_and_copy() {
+        let ids: Vec<String> = super::toolbar_identifiers(true).iter().map(|i| i.to_string()).collect();
+        let at = |c| ids.iter().position(|i| *i == super::toolbar_id(c)).expect("on the default toolbar");
+        assert_eq!(at(Command::SyncFolders), at(Command::RefreshAll) + 1);
+        assert!(at(Command::SyncFolders) < at(Command::CopyToOther));
+        assert!(super::TOOLBAR.contains(&Command::SyncFolders));
+        // Its own version, so toolbars already at 3 get it too.
+        let (_, added) = super::NEW_TOOLBAR_ITEMS.iter().find(|(version, _)| *version == 4).expect("version 4");
+        assert!(matches!(added, [(Command::SyncFolders, super::Place::After(Command::RefreshAll))]));
+        assert_eq!(Command::SyncFolders.symbol(), "arrow.triangle.2.circlepath");
+        assert_eq!(Command::SyncFolders.toolbar_label(), "Sync");
+    }
 
     #[test]
     fn names_what_holds_a_volume() {
