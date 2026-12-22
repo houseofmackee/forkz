@@ -11,6 +11,12 @@ the GitHub release and Sparkle's update window show.
 
 - The sidebar groups network shares by server: two or more shares from one server sit under a collapsible server row (a chevron shows or hides them), indented below it, and the server's eject button unmounts all of them. A server with a single share stays a plain row. The order you drag them into, and which servers are collapsed, are remembered. In a narrow sidebar a long server address is cut off with an ellipsis; drag the sidebar wider to see it.
 
+## [0.36.2] - 2026-12-21
+
+### Fixed
+
+- After moving, deleting, or copying items, the list jumped back to the top. It now stays where it was scrolled and selects the item that took the place of those that went, as Finder does.
+
 ## [0.36.1] - 2026-12-13
 
 ### Changed
@@ -674,7 +680,8 @@ the GitHub release and Sparkle's update window show.
 - Drag and drop between panes and with Finder; Copy and Paste of files.
 - Quick Look, hidden files toggle, live folder updates, and keyboard shortcuts for every command.
 
-[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.36.1...HEAD
+[Unreleased]: https://github.com/houseofmackee/forkz/compare/v0.36.2...HEAD
+[0.36.2]: https://github.com/houseofmackee/forkz/compare/v0.36.1...v0.36.2
 [0.36.1]: https://github.com/houseofmackee/forkz/compare/v0.36.0...v0.36.1
 [0.36.0]: https://github.com/houseofmackee/forkz/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/houseofmackee/forkz/compare/v0.34.0...v0.35.0
