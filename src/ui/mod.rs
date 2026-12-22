@@ -5362,8 +5362,27 @@ pub fn reload_sidebar() {
     let presets: Vec<String> = app.settings.borrow().rename_presets.iter().map(|p| p.name.clone()).collect();
     let smart: Vec<String> = app.settings.borrow().smart_folders.iter().map(|f| f.name.clone()).collect();
     let order = app.settings.borrow().sidebar_order.clone();
-    let saved = sidebar::Saved { synclets: &synclets, presets: &presets, smart_folders: &smart, order: &order };
+    let collapsed = app.settings.borrow().sidebar_collapsed.clone();
+    let saved = sidebar::Saved {
+        synclets: &synclets,
+        presets: &presets,
+        smart_folders: &smart,
+        order: &order,
+        collapsed: &collapsed,
+    };
     app.sidebar.reload(&favorites, &remote, &sites, &connected, saved, current_place(&app));
+}
+
+/// Shows or hides the network shares under a server in the sidebar.
+pub fn toggle_server_shares(host: &str) {
+    let host = host.to_lowercase();
+    update_settings(|s| match s.sidebar_collapsed.iter().position(|h| *h == host) {
+        Some(at) => {
+            s.sidebar_collapsed.remove(at);
+        }
+        None => s.sidebar_collapsed.push(host),
+    });
+    reload_sidebar();
 }
 
 // Sites and connections.
