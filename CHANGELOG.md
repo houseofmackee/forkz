@@ -7,6 +7,14 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+### Added
+
+- File servers found on your network (Bonjour, SMB and AFP) that have nothing mounted show in the sidebar's Locations with a grey icon, as in Finder; clicking one connects to it. Your own Mac, and servers you already have a share mounted from, are left out. The list is looked up at launch and again whenever a share is mounted or unmounted.
+
+### Changed
+
+- The sidebar groups network shares by server: two or more shares from one server sit under a collapsible server row (a chevron shows or hides them), indented below it, and the server's eject button unmounts all of them. A server with a single share stays a plain row. The order you drag them into, and which servers are collapsed, are remembered. In a narrow sidebar a long server address is cut off with an ellipsis; drag the sidebar wider to see it.
+
 ## [0.36.2] - 2026-12-21
 
 ### Fixed

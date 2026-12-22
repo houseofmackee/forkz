@@ -226,6 +226,7 @@ define_class!(
         #[unsafe(method(volumesChanged:))]
         fn volumes_changed(&self, _notification: &NSNotification) {
             reload_sidebar();
+            refresh_discovered_servers();
         }
 
         /// "Show in Finder" in another app, when forkz is the folder viewer.
@@ -725,6 +726,7 @@ pub fn run(open: Option<String>) -> anyhow::Result<()> {
 
     start_watching();
     reload_sidebar();
+    refresh_discovered_servers();
     crate::updates::start(mtm);
     app.window.makeKeyAndOrderFront(None);
     first_launch_layout(&app.window);
@@ -5350,6 +5352,73 @@ pub fn refresh_sidebar_highlight() {
     }
 }
 
+/// Servers found on the network by the last look (name, address).
+static DISCOVERED: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+/// When the network was last looked at (or is being), and whether a look is under way.
+static DISCOVERY: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+const DISCOVERY_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Whether a delayed look is already queued.
+static DISCOVERY_QUEUED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How long to wait before the next look: None when one can start now.
+fn discovery_wait(state: Option<(std::time::Instant, bool)>, now: std::time::Instant) -> Option<std::time::Duration> {
+    let (when, busy) = state?;
+    if busy {
+        return Some(DISCOVERY_EVERY);
+    }
+    let since = now.saturating_duration_since(when);
+    (since < DISCOVERY_EVERY).then(|| DISCOVERY_EVERY - since)
+}
+
+/// Ends a look when dropped, even if it never ran or panicked.
+struct DiscoveryDone;
+
+impl Drop for DiscoveryDone {
+    fn drop(&mut self) {
+        let mut state = DISCOVERY.lock().unwrap_or_else(|e| e.into_inner());
+        *state = Some((std::time::Instant::now(), false));
+    }
+}
+
+/// Looks for file servers on the network in the background (at most every
+/// 30 seconds, one look at a time) and updates the sidebar when the list
+/// changes. A request that comes too soon is made once the wait is over.
+fn refresh_discovered_servers() {
+    let wait = {
+        let Ok(mut state) = DISCOVERY.lock() else { return };
+        let wait = discovery_wait(*state, std::time::Instant::now());
+        if wait.is_none() {
+            *state = Some((std::time::Instant::now(), true));
+        }
+        wait
+    };
+    if let Some(wait) = wait {
+        // One delayed look however many requests come meanwhile.
+        if !DISCOVERY_QUEUED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let when = DispatchTime::try_from(wait + Duration::from_millis(100)).unwrap_or(DispatchTime::NOW);
+            let _ = DispatchQueue::main().after(when, || {
+                DISCOVERY_QUEUED.store(false, std::sync::atomic::Ordering::SeqCst);
+                refresh_discovered_servers();
+            });
+        }
+        return;
+    }
+    let done = DiscoveryDone;
+    // If the thread cannot start, the closure (and `done`) is dropped.
+    let _ = std::thread::Builder::new().name("discover-servers".into()).spawn(move || {
+        sidebar::warm_local_hosts();
+        let found = vfs::network::mountable_servers();
+        drop(done);
+        DispatchQueue::main().exec_async(move || {
+            let changed = DISCOVERED.lock().is_ok_and(|mut d| std::mem::replace(&mut *d, found.clone()) != found);
+            if changed {
+                reload_sidebar();
+            }
+        });
+    });
+}
+
 pub fn reload_sidebar() {
     let Some(app) = app() else { return };
     let (favorites, remote) = {
@@ -5362,8 +5431,29 @@ pub fn reload_sidebar() {
     let presets: Vec<String> = app.settings.borrow().rename_presets.iter().map(|p| p.name.clone()).collect();
     let smart: Vec<String> = app.settings.borrow().smart_folders.iter().map(|f| f.name.clone()).collect();
     let order = app.settings.borrow().sidebar_order.clone();
-    let saved = sidebar::Saved { synclets: &synclets, presets: &presets, smart_folders: &smart, order: &order };
+    let collapsed = app.settings.borrow().sidebar_collapsed.clone();
+    let discovered = DISCOVERED.lock().map(|d| d.clone()).unwrap_or_default();
+    let saved = sidebar::Saved {
+        synclets: &synclets,
+        presets: &presets,
+        smart_folders: &smart,
+        order: &order,
+        collapsed: &collapsed,
+        discovered: &discovered,
+    };
     app.sidebar.reload(&favorites, &remote, &sites, &connected, saved, current_place(&app));
+}
+
+/// Shows or hides the network shares under a server in the sidebar.
+pub fn toggle_server_shares(host: &str) {
+    let host = host.to_lowercase();
+    update_settings(|s| match s.sidebar_collapsed.iter().position(|h| *h == host) {
+        Some(at) => {
+            s.sidebar_collapsed.remove(at);
+        }
+        None => s.sidebar_collapsed.push(host),
+    });
+    reload_sidebar();
 }
 
 // Sites and connections.
@@ -6153,6 +6243,16 @@ fn folder_changed(paths: &[PathBuf]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_discovery_request_waits_out_the_cooldown_or_a_running_look() {
+        let now = std::time::Instant::now();
+        let ago = |s: u64| now.checked_sub(Duration::from_secs(s)).unwrap();
+        assert_eq!(discovery_wait(None, now), None);
+        assert_eq!(discovery_wait(Some((ago(40), false)), now), None);
+        assert_eq!(discovery_wait(Some((ago(10), false)), now), Some(Duration::from_secs(20)));
+        assert_eq!(discovery_wait(Some((ago(40), true)), now), Some(DISCOVERY_EVERY));
+    }
 
     #[test]
     fn names_what_holds_a_volume() {
