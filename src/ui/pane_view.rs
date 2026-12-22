@@ -3243,6 +3243,28 @@ impl PaneController {
         self.start_loading();
     }
 
+    /// `reload`, taking `gone` items out of the list at once. If the
+    /// selection went with them, what took its place is selected.
+    pub fn reload_without(&self, gone: &[PathBuf]) {
+        let listed = self.ivars().state.borrow().all_entries().iter().any(|e| gone.contains(&e.path));
+        if listed && !super::inline_rename::is_editing(self.index()) {
+            let selected = self.selected_paths();
+            let first_row = self.first_selected_row();
+            let scrolled = self.scrolled();
+            let went = selected.iter().any(|path| gone.contains(path));
+            self.ivars().state.borrow_mut().remove_items(gone);
+            self.refresh_from(None, Some((selected, first_row)));
+            let count = self.ivars().state.borrow().rows().len() as NSInteger;
+            if went && self.table().selectedRow() < 0 && first_row >= 0 && count > 0 {
+                let row = first_row.min(count - 1) as usize;
+                self.table().selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(row), false);
+                self.update_status();
+            }
+            self.restore_scroll(scrolled);
+        }
+        self.reload();
+    }
+
     /// Reloads and selects `paths` (for example what a job created).
     pub fn reload_selecting(&self, paths: &[PathBuf]) {
         if let Some(columns) = self.ivars().columns.get() {

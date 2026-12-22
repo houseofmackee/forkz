@@ -7,6 +7,10 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+### Fixed
+
+- Items moved or deleted stayed in the list until the folder had been read again, which takes a while on a slow or large folder (a network share, say). They now leave it as soon as the job finishes.
+
 ## [0.36.2] - 2026-12-21
 
 ### Fixed

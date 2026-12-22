@@ -3572,6 +3572,7 @@ fn job_finished(id: isize, job: Job, outcome: Outcome, took: std::time::Duration
     log_job(&job, &outcome);
     let shows =
         |pane: &PaneController, fs: &FsRef, folder: &Path| vfs::same(&pane.fs(), fs) && pane.location() == folder;
+    let gone = outcome.gone(job.kind);
     for pane in &app.panes {
         let is_destination =
             matches!(job.kind, JobKind::Copy | JobKind::Move) && shows(pane, &job.dest_fs, &job.destination);
@@ -3579,7 +3580,11 @@ fn job_finished(id: isize, job: Job, outcome: Outcome, took: std::time::Duration
         if is_destination && !outcome.created.is_empty() {
             pane.reload_selecting(&outcome.created);
         } else if is_destination || is_source || pane.is_local() {
-            pane.reload();
+            // Paths on the Mac name the same item in any view of it (search
+            // results too).
+            let same_items = vfs::same(&pane.fs(), &job.source_fs) || (pane.is_local() && job.source_fs.is_local());
+            let gone: &[PathBuf] = if same_items { &gone } else { &[] };
+            pane.reload_without(gone);
         }
     }
     if job.open_when_done && !outcome.cancelled {
