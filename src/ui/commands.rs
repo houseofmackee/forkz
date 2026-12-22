@@ -823,6 +823,7 @@ impl Command {
             Command::SwapPanes => "arrow.left.arrow.right",
             Command::QuickLook => "eye.circle",
             Command::Refresh | Command::RefreshAll => "arrow.clockwise",
+            Command::SyncFolders => "arrow.triangle.2.circlepath",
             Command::Connect => "network",
             Command::ToggleLeftPane => "rectangle.lefthalf.inset.filled",
             Command::ToggleRightPane => "rectangle.righthalf.inset.filled",
@@ -851,6 +852,7 @@ impl Command {
             Command::TogglePreview => "Preview",
             Command::ToggleSidebar => "Sidebar",
             Command::RefreshAll => "Refresh",
+            Command::SyncFolders => "Sync",
             other => other.title(),
         }
     }

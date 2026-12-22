@@ -110,7 +110,7 @@ Compare Panes (Commands menu) selects, in each pane, the items that differ from 
 
 ![Sync Folders comparing a local folder with a staging server, showing four copies and one delete](docs/images/sync.png)
 
-Sync Folders (Shift-Command-S) compares the two panes' folders, on the Mac or on servers, and shows what would be copied or deleted and why, before anything happens. Any item can be left out. It syncs one way or both ways, with options for subfolders, hidden items, new and changed items, empty folders, deleting what only the target has (off unless chosen), a time offset for servers whose clocks differ, and names to skip.
+Sync Folders (Shift-Command-S, or the toolbar's Sync button) compares the two panes' folders, on the Mac or on servers, and shows what would be copied or deleted and why, before anything happens. Any item can be left out. It syncs one way or both ways, with options for subfolders, hidden items, new and changed items, empty folders, deleting what only the target has (off unless chosen), a time offset for servers whose clocks differ, and names to skip.
 
 A sync can be saved as a synclet in the sidebar: clicking it connects to its sites if needed and compares right away. Sync Browsing (Shift-Command-B) keeps the other pane in the matching folder while you browse.
 

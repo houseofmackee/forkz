@@ -7,6 +7,10 @@ the GitHub release and Sparkle's update window show.
 
 ## [Unreleased]
 
+### Added
+
+- A Sync button on the toolbar, between Refresh and Copy to, opens Sync Folders for the two panes. Saved toolbars get it once, after Refresh (at the end if Refresh was removed); View > Customize Toolbar moves or removes it.
+
 ## [0.36.2] - 2026-12-21
 
 ### Fixed
